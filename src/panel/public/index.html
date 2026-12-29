@@ -1,0 +1,2240 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OrderBridge</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; font: 14px/1.45 system-ui, sans-serif; }
+  body { margin: 0; background: #f5f5f5; color: #111; }
+  header { background: #1a3c6e; color: #fff; padding: 10px 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; margin-right: auto; }
+  button { padding: 6px 10px; border: 1px solid #ccc; border-radius: 6px; background: #fff; cursor: pointer; }
+  button:hover { background: #e8e8e8; }
+  button.primary { background: #1a3c6e; color: #fff; border-color: #1a3c6e; }
+  button.danger { background: #a33; color: #fff; border-color: #a33; }
+  input, select { padding: 6px; border: 1px solid #ccc; border-radius: 6px; }
+  main { padding: 16px; max-width: 900px; margin: 0 auto; }
+  .cards { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  .card { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 10px 14px; min-width: 90px; }
+  .card b { display: block; font-size: 22px; }
+  .card.red b { color: #a33; } .card.yellow b { color: #b80; } .card.green b { color: #2a2; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #ddd; border-radius: 8px; overflow: hidden; }
+  th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid #eee; }
+  tr.clickable { cursor: pointer; } tr.clickable:hover { background: #eef; }
+  .state { padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; }
+  .state.synced, .state.booked { background: #dfe; } .state.blocked, .state.failed { background: #fdd; }
+  .state.manual { background: #e8e0ff; color: #4a2a8a; }
+  .state.accounted_created, .state.classified, .state.validated, .state.imported { background: #ffd; }
+  .state.new { background: #ffd; } .state.skipped, .state.deferred { background: #eee; color: #666; }
+  .disc { border-left: 4px solid #ccc; padding: 6px 10px; margin: 6px 0; background: #fff; border-radius: 4px; }
+  .disc.red { border-color: #a33; } .disc.yellow { border-color: #b80; }
+  .btnrow { display: flex; gap: 8px; margin: 12px 0; flex-wrap: wrap; }
+  .muted { color: #777; } .num { text-align: right; font-variant-numeric: tabular-nums; }
+  dialog { border: 1px solid #ccc; border-radius: 10px; padding: 16px; max-width: 480px; }
+  dialog::backdrop { background: rgba(0,0,0,.4); }
+  .row-input { display: flex; gap: 6px; margin: 4px 0; flex-wrap: wrap; }
+  .wizard { background: #fff; border: 1px solid #b9c7de; border-left: 4px solid #1a3c6e; border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; }
+  .wizard h3 { margin: 0; }
+  .wizard ol { margin: 8px 0; padding-left: 20px; }
+  .wizard li { margin: 4px 0; }
+  .wizard li.done { color: #2a2; }
+  .accounted-box { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 10px 14px; margin: 12px 0; }
+  .accounted-box h3 { margin: 0 0 6px; }
+  .accounted-box label { display: block; margin: 6px 0; }
+  .info-box { background: #fff; border: 1px solid #b9c7de; border-left: 4px solid #1a3c6e; border-radius: 8px; padding: 10px 14px; margin: 12px 0; }
+  .info-box h3 { margin: 0 0 6px; }
+  .info-box ul { margin: 6px 0 0; padding-left: 20px; }
+  .badge { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px; font-weight: 600; background: #ffe9b3; color: #7a5200; margin-left: 6px; }
+  .field-error { color: #a33; font-size: 12px; min-height: 16px; }
+  #toast { position: fixed; bottom: 16px; right: 16px; background: #333; color: #fff; padding: 10px 14px; border-radius: 8px; display: none; }
+  .lang-picker { display: flex; align-items: center; gap: 4px; color: #fff; font-size: 12px; }
+  .lang-picker select { padding: 3px 5px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="homeBtn" data-i18n-title="header.home_title" title="Tillbaka till PS-ordrar" style="cursor:pointer;margin:0">OrderBridge</h1>
+  <input id="q" data-i18n-placeholder="header.search_placeholder" placeholder="Sök PS-nr / referens / txn-ID…" style="width:260px">
+  <select id="stateFilter">
+    <option value="" data-i18n="state_filter.all">Alla statusar</option>
+    <option value="imported" data-i18n="state_filter.imported">Pågår (importerad)</option>
+    <option value="validated" data-i18n="state_filter.validated">Pågår (validerad)</option>
+    <option value="classified" data-i18n="state_filter.classified">Pågår (klassificerad)</option>
+    <option value="accounted_created" data-i18n="state_filter.accounted_created">Pågår (faktura skapad)</option>
+    <option value="synced" data-i18n="state_filter.synced">Bokförd</option>
+    <option value="blocked" data-i18n="state_filter.blocked">Blockerad</option>
+    <option value="failed" data-i18n="state_filter.failed">Fel</option>
+    <option value="manual" data-i18n="state_filter.manual">Manuell bokning</option>
+  </select>
+  <label class="lang-picker">
+    <span data-i18n="header.language">Språk</span>
+    <select id="langSelect" data-i18n-aria-label="header.language_aria" disabled>
+      <option value="sv" data-i18n="settings.language.sv">Svenska</option>
+      <option value="en" data-i18n="settings.language.en">English</option>
+    </select>
+  </label>
+  <button id="payoutsBtn" disabled data-i18n-title="nav.login_first" title="Logga in först" data-i18n="nav.payouts">Stripe-payouts</button>
+  <button id="settingsBtn" disabled data-i18n-title="nav.login_first" title="Logga in först" data-i18n="nav.settings">Inställningar</button>
+  <button id="modeBtn" disabled data-i18n-title="nav.login_first" title="Logga in först" data-i18n="nav.mode_live">Läge: live</button>
+  <span id="testmode" class="muted" style="color:#ffd"></span>
+  <button id="changepw" disabled data-i18n-title="nav.login_first" title="Logga in först" data-i18n="nav.change_password">Byt lösenord</button>
+  <button id="logout" disabled data-i18n-title="nav.login_first" title="Logga in först" data-i18n="nav.logout">Logga ut</button>
+</header>
+<main id="view"><p class="muted" data-i18n="loading.logging_in">Loggar in…</p></main>
+<div id="toast"></div>
+
+<script id="i18n-sv" type="application/json">
+{
+  "common.cancel": "Avbryt",
+  "common.save": "Spara",
+  "common.saved": "Sparat",
+  "common.saved_check": "Sparat ✓",
+  "common.save_failed": "Kunde inte spara",
+  "common.error": "Fel",
+  "common.back_to_orders": "← Tillbaka till ordrar",
+  "common.network_error": "Nätverksfel: {message}",
+  "common.http_error": "Misslyckades (HTTP {status})",
+  "common.session_expired": "Sessionen har gått ut — logga in igen",
+  "header.home_title": "Tillbaka till PS-ordrar",
+  "header.search_placeholder": "Sök PS-nr / referens / txn-ID…",
+  "header.language": "Språk",
+  "header.language_aria": "Välj panelspråk",
+  "state_filter.all": "Alla statusar",
+  "state_filter.imported": "Pågår (importerad)",
+  "state_filter.validated": "Pågår (validerad)",
+  "state_filter.classified": "Pågår (klassificerad)",
+  "state_filter.accounted_created": "Pågår (faktura skapad)",
+  "state_filter.synced": "Bokförd",
+  "state_filter.blocked": "Blockerad",
+  "state_filter.failed": "Fel",
+  "state_filter.manual": "Manuell bokning",
+  "nav.payouts": "Stripe-payouts",
+  "nav.settings": "Inställningar",
+  "nav.mode_live": "Läge: live",
+  "nav.mode_paused": "PAUSAD — starta",
+  "nav.change_password": "Byt lösenord",
+  "nav.logout": "Logga ut",
+  "nav.login_first": "Logga in först",
+  "loading.logging_in": "Loggar in…",
+  "state.imported": "Pågår",
+  "state.validated": "Pågår",
+  "state.classified": "Pågår",
+  "state.accounted_created": "Pågår",
+  "state.synced": "Bokförd",
+  "state.booked": "Bokförd",
+  "state.blocked": "Blockerad",
+  "state.failed": "Fel",
+  "state.skipped": "Skippad",
+  "state.new": "Pågår",
+  "state.deferred": "Uppskjuten",
+  "state.manual": "Manuell bokning",
+  "state.awaiting_approval": "Väntar på godkännande",
+  "state.manual_badge": "MANUELL",
+  "state.manual_title": "Manuellt bokförd utanför OrderBridge — arbetaren hoppar över ordern",
+  "state.dry_run": "dry-run",
+  "state.dry_run_exported": "dry-run exporterad",
+  "state.resolved": "löst",
+  "state.resolve": "Lös",
+  "key_badge.ok": "OK",
+  "key_badge.warning": "Varning",
+  "key_badge.warning_title": "Endast en global nyckel — fungerar bara om den tillhör den här butiken",
+  "key_badge.missing": "Saknas",
+  "auth.password_placeholder": "Lösenord",
+  "auth.login_button": "Logga in",
+  "auth.footer": "OrderBridge-panel · endast LAN",
+  "auth.too_many": "För många försök — vänta en minut",
+  "auth.wrong_password": "Fel lösenord",
+  "auth.login_first_change_password": "Logga in först — sedan kan du byta lösenord",
+  "password.title": "Byt lösenord",
+  "password.current_placeholder": "Nuvarande lösenord",
+  "password.new_placeholder": "Nytt lösenord (minst 8 tecken)",
+  "password.confirm_placeholder": "Nytt lösenord igen",
+  "password.note": "Alla andra sessioner loggas ut. Du förblir inloggad.",
+  "password.submit": "Byt",
+  "password.changed": "✓ Lösenordet är bytt",
+  "password.fill_all": "Fyll i alla fält",
+  "password.mismatch": "De nya lösenorden matchar inte",
+  "password.too_short": "Minst {min} tecken",
+  "password.changing": "Byter…",
+  "password.failed_http": "Misslyckades (HTTP {status})",
+  "payouts.empty": "Inga Stripe-payouts har hämtats ännu.",
+  "payouts.description": "Stripe-payouts. Avgifterna bokförs en gång per utbetalning som kortavgift.",
+  "payouts.mode_approve": "Bokföringsläge: approve — väntande utbetalningar kräver manuellt godkännande; bokför varje rad nedan.",
+  "payouts.mode_auto": "Bokförs automatiskt efter banktransaktionsimport (K9/K10-skydd gäller).",
+  "payouts.table.store": "Butik",
+  "payouts.table.date": "Datum",
+  "payouts.table.net": "Netto",
+  "payouts.table.fees": "Avgifter",
+  "payouts.table.gross": "Brutto",
+  "payouts.table.state": "Status",
+  "payouts.table.booked": "Bokförd",
+  "payouts.table.action": "Åtgärd",
+  "payouts.book": "Bokför",
+  "payouts.booking": "Bokför…",
+  "payouts.book_confirm": "Bokför denna Stripe-utbetalning i Accounted? Verifikatet bokförs direkt med kontona från Kontomappning och kräver matchande bankrad. Endast denna rad bokförs.",
+  "payouts.booked_toast": "✓ Utbetalningen bokförd",
+  "payouts.book_failed": "Kunde inte bokföra",
+  "store.new.title": "Ny butik",
+  "store.new.key_label": "Butiksnyckel (a-z, siffror, - och _ — blir env-prefix)",
+  "store.new.name_label": "Visningsnamn",
+  "store.new.name_placeholder": "Min Butik AB",
+  "store.new.url_label": "API-endpunkt (bas-URL, /api tas bort automatiskt)",
+  "store.new.url_placeholder": "https://minbutik.se",
+  "store.new.note": "Skapas i testläge med startdatum = idag (importerar bara nya ordrar). PS-status: {2,3} (PS-standard).",
+  "store.new.create": "Skapa",
+  "store.new.created": "Butik skapad ✓ — PS-nyckelns env-namn är {env}",
+  "settings.language.label": "Panelspråk",
+  "settings.language.sv": "Svenska",
+  "settings.language.en": "English",
+  "settings.language.saved": "Sparat ✓ — {language}",
+  "settings.language.save_failed": "Kunde inte spara språket",
+  "settings.tabs.general": "Allmänt",
+  "settings.tabs.account_mapping": "Kontomappning",
+  "settings.account_mapping.title": "Kontomappning",
+  "settings.account_mapping.description": "Bokföringskonton för nya verifikat. Endast avvikelser sparas — tom rad eller återställning använder standardkontot.",
+  "settings.account_mapping.scope_note": "Mappningen gäller alla butiker i installationen och påverkar endast framtida verifikat. Redan bokförda verifikat ändras aldrig.",
+  "settings.account_mapping.accounted_title": "Konton som genereras av Accounted — inte konfigurerbara här",
+  "settings.account_mapping.accounted_2645": "2645 / 2614 är fiktiva momsrader för Stripe-avgifter med netto noll och genereras via vat_code {kind: 'eu_services', rate: 0.25} på fee-raden.",
+  "settings.account_mapping.accounted_underlag": "Underlagsraden (ruta 21 inköpsunderlag) tillförs automatiskt av Accounteds server.",
+  "settings.account_mapping.accounted_draft": "Fakturautkastets radkonton tilldelas per rad av Accounted i utkaststadiet. OrderBridges mappning styr verifikatet (mark-paid), inte utkastet.",
+  "settings.account_mapping.group.sales": "Intäkter",
+  "settings.account_mapping.group.vat": "Utgående moms",
+  "settings.account_mapping.group.balance": "Stripe och bank",
+  "settings.account_mapping.revenue_se_25": "Försäljning varor 25 % Sverige",
+  "settings.account_mapping.revenue_se_12": "Försäljning varor 12 % Sverige",
+  "settings.account_mapping.revenue_se_6": "Försäljning varor 6 % Sverige",
+  "settings.account_mapping.revenue_export_goods": "Export av varor utanför EU",
+  "settings.account_mapping.revenue_eu_goods": "EU-varor med omvänd skattskyldighet",
+  "settings.account_mapping.revenue_services_export": "Tjänsteexport utanför EU",
+  "settings.account_mapping.revenue_services_eu": "EU-tjänster med omvänd skattskyldighet",
+  "settings.account_mapping.vat_25": "Utgående moms 25 %",
+  "settings.account_mapping.vat_12": "Utgående moms 12 %",
+  "settings.account_mapping.vat_6": "Utgående moms 6 %",
+  "settings.account_mapping.ar_stripe": "Fordran Stripe",
+  "settings.account_mapping.bank": "Bankkonto för Stripe-utbetalningar",
+  "settings.account_mapping.stripe_fees": "Stripe-avgifter (kort och instant)",
+  "settings.account_mapping.default": "Standard: {account}",
+  "settings.account_mapping.customized": "Anpassad",
+  "settings.account_mapping.save": "Spara",
+  "settings.account_mapping.saving": "Sparar…",
+  "settings.account_mapping.saved": "Sparat ✓",
+  "settings.account_mapping.save_failed": "Kunde inte spara kontomappningen",
+  "settings.account_mapping.reset_row": "Återställ",
+  "settings.account_mapping.reset_all": "Återställ alla till standard",
+  "settings.account_mapping.reset_all_confirm": "Återställ alla konton till standard? Alla anpassade värden tas bort när du sparar.",
+  "settings.account_mapping.invalid_account": "Ange exakt fyra siffror.",
+  "settings.account_mapping.loading": "Hämtar kontomappning…",
+  "settings.account_mapping.load_failed": "Kunde inte hämta kontomappningen.",
+  "settings.accounted.title": "Accounted-anslutning",
+  "settings.accounted.key_configured_before": "Nyckel konfigurerad och maskerad: ",
+  "settings.accounted.key_configured_after": ". Värdet visas aldrig i klartext — skriv en ny nyckel för att ersätta den.",
+  "settings.accounted.key_missing": "Ingen Accounted-nyckel konfigurerad.",
+  "settings.accounted.key_placeholder_configured": "•••••••• (konfigurerad — lämna tom för att behålla)",
+  "settings.accounted.key_placeholder": "Klistra in API-nyckel",
+  "settings.accounted.save": "Spara",
+  "settings.accounted.test": "Testa anslutning",
+  "settings.accounted.testing": "Testar…",
+  "settings.accounted.testing_status": "Testar anslutning…",
+  "settings.accounted.saving": "Sparar…",
+  "settings.accounted.saved_complete": "Sparad ✓ — gäller vid nästa sync-start",
+  "settings.accounted.saved_incomplete": "Sparad — anslutningen är inte komplett än",
+  "settings.accounted.saved_toast": "Accounted-anslutning sparad",
+  "settings.accounted.save_failed": "Kunde inte spara",
+  "settings.accounted.test_ok_fallback": "Anslutning OK",
+  "settings.accounted.test_failed_fallback": "Anslutningen misslyckades",
+  "settings.accounted.test_failed_status": "Test misslyckades",
+  "settings.per_store_note": "Per-butiksinställningar. Aktiv period = fönstret [start, slut]: ordrar och payouts utanför fönstret importeras/bokförs aldrig — vid årsskiftet flyttar DU fönstret medvetet (t.ex. till 2027-01-01 → 2027-12-31) först när räkenskapsåret finns i Accounted. Tomt slutdatum = öppet framåt. Skanna om perioden hämtar allt sedan starten igen (dedupe hoppar redan hanterade poster — bara luckor plockas upp). Nyckelnamn = env-variabel i /opt/orderbridge/.env — värden klistras in via 🔑-knappen, aldrig i namn-fältet.",
+  "settings.timezone.label": "Installationens tidszon (bokföringsdagar — fakturadatum, fönsterkanter, payout-dagar):",
+  "settings.timezone.save": "Spara",
+  "settings.timezone.saved": "Sparat ✓",
+  "settings.timezone.invalid": "Ogiltig tidszon",
+  "settings.timezone.save_failed": "Kunde inte spara",
+  "settings.booking_mode.label": "Bokföringsläge (K4):",
+  "settings.booking_mode.auto": "auto — bokför automatiskt",
+  "settings.booking_mode.approve": "approve — manuellt per order + payout",
+  "settings.booking_mode.save": "Spara",
+  "settings.booking_mode.current": "Nuvarande: {mode}",
+  "settings.booking_mode.description": "auto: OrderBridge exporterar och bokför ordrar och Stripe-payouts automatiskt (K9-varningar + K10-kontroller skyddar fortfarande). approve: inget exporteras eller bokförs automatiskt — varje order och payout bokförs med sin egen Bokför-knapp. API-nyckeln har full fakturabehörighet i båda lägena.",
+  "settings.booking_mode.invalid": "Ogiltigt bokföringsläge",
+  "settings.booking_mode.confirm_auto": "Byt till auto-bokföring? Väntande ordrar och payouts bokförs automatiskt vid nästa sync (K9/K10-kontroller gäller fortfarande).",
+  "settings.booking_mode.confirm_approve": "Byt till approve-läge? Automatisk export och payout-bokföring stannar; varje order och payout måste bokföras manuellt.",
+  "settings.booking_mode.saved_toast": "Bokföringsläge: {mode}",
+  "settings.booking_mode.save_failed": "Kunde inte spara",
+  "settings.test_mode_confirm": "Stäng av testläget? Butiken bokförs då på riktigt i Accounted (nästa sync).",
+  "settings.new_store": "＋ Ny butik",
+  "settings.readonly_note": "Valuta och paid_state_ids visas read-only (ändras via konfiguration — kontakta support/README).",
+  "settings.table.store": "Butik",
+  "settings.table.test_mode": "Testläge",
+  "settings.table.customer_type": "Kundtypsläge",
+  "settings.table.api_endpoint": "API-endpunkt",
+  "settings.table.currency": "Valuta",
+  "settings.table.paid_state_ids": "paid_state_ids",
+  "settings.table.order_window": "Orderfönster: start → slut",
+  "settings.table.payout_window": "Payoutfönster: start → slut",
+  "settings.table.stripe_key": "Stripe-nyckel",
+  "settings.table.ps_key": "PS-nyckel",
+  "settings.table.actions": "",
+  "settings.test_badge": "TEST",
+  "settings.live_badge": "live",
+  "settings.customer_type.title": "Kundtypsläge per butik — påverkar aldrig moms eller belopp",
+  "settings.customer_type.b2c": "Endast B2C",
+  "settings.customer_type.b2c_b2b": "B2C+B2B",
+  "settings.customer_type.description": "Endast B2C: alla kunder skickas som privatperson. B2C+B2B: fyllt VAT-nummer på leveransadressen ger företagsfaktura (company räknas inte); tomt = privatperson. Moms och belopp påverkas aldrig.",
+  "settings.url_hint": "bas-URL — /api läggs till automatiskt",
+  "settings.date_start": "start",
+  "settings.date_open": "öppen",
+  "settings.key_set": "🔑 Sätt",
+  "settings.key_set_title": "Klistra in nyckelvärdet i .env",
+  "settings.saved": "Sparat",
+  "settings.scanning": "Skannar…",
+  "settings.scan_complete": "Skanning klar — kontrollera orderlistan",
+  "settings.rescan": "Skanna om",
+  "settings.rescan_title": "Hämta allt sedan fönstrets start igen (plockar bara upp luckor)",
+  "settings.delete_store": "Radera butik",
+  "settings.delete_title": "Radera butik",
+  "settings.delete_warning": "Varning: All OB-historik för butiken raderas permanent. Detta går inte att ångra.",
+  "settings.delete_invoice_note": "Fakturor i Accounted och data i PrestaShop påverkas INTE.",
+  "settings.delete_loading_stats": "Hämtar räkneverk…",
+  "settings.delete_confirm": "Ja, radera butiken",
+  "settings.delete_deleting": "Raderar…",
+  "settings.delete_success": "Butik raderad: {name}",
+  "settings.delete_failed": "Kunde inte radera butiken",
+  "settings.delete_stats": "Transfers: {transfers} (bokförda: {synced})\nPrestaShop-ordrar: {psOrders}\nStripe-payouts: {payouts}",
+  "settings.delete_stats_failed": "Kunde inte hämta räkneverk.",
+  "settings.delete_stats_read_failed": "Kunde inte läsa butiksstatistik",
+  "settings.wizard.title": "Kom igång med OrderBridge",
+  "settings.wizard.dismiss": "Avfärda guiden",
+  "settings.wizard.dismissed": "Guiden avfärdad",
+  "settings.wizard.step1_title": "Accounted-anslutning",
+  "settings.wizard.step1_before": "fyll i fälten under",
+  "settings.wizard.step1_after": ", klicka {save} och därefter {test}.",
+  "settings.wizard.step2_title": "Första butiken",
+  "settings.wizard.step2_with_store": "Sätt PrestaShop-nyckeln {env} via 🔑 Sätt på butiksraden.",
+  "settings.wizard.step2_no_store_link": "Skapa din första butik",
+  "settings.wizard.step2_no_store_suffix": "(befintliga butiksskaparen). Efteråt visas exakt namn på PS-nyckeln, OB_PS_KEY_<STOREKEY>.",
+  "settings.wizard.step3_title": "Klart",
+  "settings.wizard.step3_before": "öppna",
+  "settings.wizard.step3_link": "sync-status",
+  "settings.wizard.step3_after": "och kontrollera att nästa sync går igenom.",
+  "settings.wizard.note": "Guiden blockerar aldrig befintliga installationer och kan avfärdas när som helst.",
+  "settings.key_dialog.title": "Sätt {kind}-nyckel",
+  "settings.key_dialog.env_name": "Env-namn:",
+  "settings.key_dialog.placeholder": "Nyckelvärde (sk_live_… / rk_live_… / PS-nyckel)",
+  "settings.key_dialog.note": "Skrivs atomärt till .env på servern. Aktiveras automatiskt vid nästa sync-/collect-runda. Värdet visas aldrig igen.",
+  "settings.key_dialog.save": "Spara",
+  "settings.key_dialog.no_env_name": "Inget env-namn — fyll i fältet och försök igen",
+  "settings.key_dialog.enter_key": "Ange nyckeln först",
+  "settings.key_dialog.saved": "Nyckeln sparad i .env ✓ — gäller från nästa sync-/collect-runda",
+  "sync.status_title": "Sync-status",
+  "sync.back_settings": "← Inställningar",
+  "sync.heading": "Sync",
+  "sync.run_now": "Kör sync nu",
+  "sync.starting": "Startar sync…",
+  "sync.running_button": "Sync pågår…",
+  "sync.running_id": "Sync pågår ({id}…)",
+  "sync.running_status": "Sync pågår — uppdaterar…",
+  "sync.poll_skipped": "Försöket hoppades över — en annan sync pågår…",
+  "sync.start_failed": "Kunde inte starta sync",
+  "sync.empty": "Ingen sync har körts ännu.",
+  "sync.skipped_summary": "Senaste sync {when} hoppades över ({trigger}): {error}",
+  "sync.summary_prefix": "Senaste sync ({trigger}) {when}",
+  "sync.imported": "importerade",
+  "sync.exported": "exporterade",
+  "sync.failed": "misslyckade",
+  "sync.failed_see_runs": "{failed} misslyckade — se sync_runs.",
+  "sync.unknown_reason": "okänt skäl",
+  "sync.store_fallback": "butik",
+  "sync.store_errors": "Butiksfel",
+  "sync.no_runs": "Ingen sync har körts ännu. Nästa sync-start uppdaterar statusen.",
+  "sync.table.last": "Senaste sync (sync_runs)",
+  "sync.table.imported": "Importerade",
+  "sync.table.exported": "Exporterade",
+  "sync.table.failed": "Misslyckade",
+  "sync.open_discrepancies": "Öppna avvikelser:",
+  "sync.test_mode": "TESTLÄGE (dry-run)",
+  "sync.orders_by_state": "Ordrar per state",
+  "sync.refresh": "Uppdatera",
+  "sync.show_orders": "Visa ordrar",
+  "mode.paused_button": "PAUSAD — starta",
+  "mode.paused_banner": "ORDERBRIDGE PAUSAD — ingen sync eller bokföring körs",
+  "mode.live_button": "Läge: live",
+  "mode.start_confirm": "Starta OrderBridge? Sync och bokföring återupptas (nästa timer-runda).",
+  "mode.paused_toast": "OrderBridge PAUSAD — ingen sync körs",
+  "mode.started_toast": "OrderBridge startad (live)",
+  "mode.test_mode_dry_run": "TESTLÄGE (dry-run)",
+  "dashboard.first_time_prefix": "Första gången?",
+  "dashboard.first_time_link": "Öppna onboarding-guiden i Inställningar",
+  "dashboard.first_time_suffix": ".",
+  "transfers.empty": "Inga ordrar matchar.",
+  "transfers.table.store": "Butik",
+  "transfers.table.ps_order": "PS-order",
+  "transfers.table.reference": "Referens",
+  "transfers.table.total": "Totalt",
+  "transfers.table.state": "Status",
+  "transfers.table.attempts": "Försök",
+  "transfers.table.draft": "Utkast",
+  "transfer.detail.back": "← Tillbaka",
+  "transfer.detail.ps_order": "PS-order #{id}",
+  "transfer.detail.ref": "(ref {ref})",
+  "transfer.detail.customer": "Kund:",
+  "transfer.detail.no_customer": "Inga kunduppgifter i importen",
+  "transfer.detail.delivery_address": "Leveransadress:",
+  "transfer.detail.retry": "↻ Försök igen",
+  "transfer.detail.reactivate": "Återaktivera (processa i OrderBridge igen)",
+  "transfer.detail.mark_manual": "Markera som manuell bokning",
+  "transfer.detail.unlock": "Lås upp",
+  "transfer.detail.book": "Bokför",
+  "transfer.detail.retransfer": "Omför (ny version)",
+  "transfer.detail.return_credit": "↩ Retur / kredit",
+  "transfer.detail.resolve_red_first": "Lös röda avvikelser först",
+  "transfer.detail.resolve_open_first": "Lös öppna avvikelser/varningar först",
+  "transfer.detail.discrepancies": "Avvikelser",
+  "transfer.detail.vat_snapshot": "Moms-snapshot",
+  "transfer.detail.frozen": "(fryst {date})",
+  "vat.line": "Rad",
+  "vat.qty": "Antal",
+  "vat.unit_excl": "Enhet exkl",
+  "vat.sum_excl": "Summa exkl",
+  "vat.vat": "Moms",
+  "vat.incl": "Inkl",
+  "vat.total": "Totalt",
+  "payments.title": "Betalningar",
+  "payments.duplicate_note": "PS 8.x Stripe-modulen kan registrera dubbletter av betalningsrader (en med txn-ID, en utan). Välj raderna som utgör betalningen — de måste summera exakt till ordertotalen; därefter låses ordern upp och processas vidare.",
+  "payments.txn_missing": "txn saknas",
+  "payments.use_selected": "Använd valda och lås upp",
+  "payments.selected": "Valt: {sum} av ordertotal {total}",
+  "history.title": "Historik",
+  "manual.note_prompt": "Anteckning (valfritt) — t.ex. bokförd manuellt 25% moms",
+  "manual.confirm_mark": "Markera som manuell bokning? Arbetaren hoppar över ordern helt — ingen validering, ingen export, ingen dubbelbokning.",
+  "manual.marked_toast": "✓ Markerade som manuell bokning — arbetaren hoppar över ordern",
+  "manual.confirm_clear": "Återaktivera ordern? Arbetaren processar den igen (validering, export till Accounted) — gör bara detta om du INTE har bokfört den manuellt.",
+  "manual.cleared_toast": "✓ Återaktiverad — arbetaren processar ordern igen",
+  "book.confirm": "Bokför ordern i Accounted? Om fakturan saknas skapas den, utfärdas (mark-sent) och bokförs betald (mark-paid med kontot från Kontomappning). Öppna avvikelser/varningar eller test_mode/dry-run blockerar.",
+  "book.booking": "Bokför…",
+  "book.done": "✓ Bokförd ({state})",
+  "book.done_toast": "✓ Ordern bokförd i Accounted",
+  "book.failed": "Kunde inte bokföra",
+  "retransfer.confirm": "Omför ordern till ett nytt fakturautkast? Om utkastet redan finns i Accounted nekas omföringen; annars exporteras det direkt.",
+  "retransfer.exported_toast": "✓ Omförd och exporterad (utkast {id}…)",
+  "retransfer.waiting_toast": "Omförd — väntar på export",
+  "retransfer.done_toast": "Omförd",
+  "selectpay.required": "Välj minst en betalningsrad",
+  "selectpay.success": "✓ Betalning vald — ordern upplåst, nästa sync exporterar den",
+  "credit.title": "Retur / kredit — granskningsärende",
+  "credit.note_before_rates": "Skapar ett ärende som granskas. Inget exporteras automatiskt till Accounted (D18).",
+  "credit.note_after_rates": "Hårt tak: total kredit får inte överstiga fakturan; radens momssats måste vara {rates}.",
+  "credit.add_line": "+ Rad",
+  "credit.reason_placeholder": "Skäl (t.ex. kunden returnerade 1 st)",
+  "credit.submit": "Skapa returärende",
+  "credit.cancel": "Avbryt",
+  "credit.option_suffix": " ({rate}%, rad inkl {amount})",
+  "credit.qty_placeholder": "antal",
+  "credit.amount_placeholder": "belopp inkl",
+  "credit.created_toast": "Returärende skapat (review_case)",
+  "api.auth.wrong_password": "Fel lösenord",
+  "api.auth.rate_limited": "För många försök — vänta en minut",
+  "api.password.fields_required": "Fyll i alla fält",
+  "api.password.mismatch": "De nya lösenorden matchar inte",
+  "api.password.too_short": "Minst {min} tecken",
+  "api.password.current_wrong": "Nuvarande lösenord är fel",
+  "api.common.bad_request": "Ogiltig begäran",
+  "api.common.store_not_found": "Butiken finns inte",
+  "api.common.invalid_store_id": "Ogiltigt butiks-id: {id}",
+  "api.common.no_fields": "Inget att uppdatera",
+  "api.settings.ui.invalid_language": "Språket måste vara sv eller en",
+  "api.settings.bridge_mode.invalid": "Läget måste vara live eller paused",
+  "api.settings.booking_mode.invalid": "Bokföringsläget måste vara auto eller approve",
+  "api.settings.timezone.invalid": "Ogiltig IANA-tidszon (t.ex. {example})",
+  "api.settings.account_mapping.invalid_account": "Kontot för {key} måste bestå av exakt fyra siffror (fick \"{account}\").",
+  "api.settings.account_mapping.unknown_key": "Okänd kontomappningsnyckel: {key}.",
+  "api.settings.account_mapping.empty": "Ingen kontomappning angiven.",
+  "api.settings.account_mapping.save_failed": "Kunde inte spara kontomappningen.",
+  "api.settings.accounted.activation_note": "Värden sparas i .env (källa för nya processer). Worker-processen läser env vid start: ändringar träder i kraft vid nästa sync-start — i compose startar ob-sync om varje runda, i systemd-prod vid nästa timerkörning.",
+  "api.settings.accounted.url_required": "OB_ACC_URL krävs",
+  "api.settings.accounted.url_invalid": "OB_ACC_URL är ogiltig — ange en http/https-URL utan inloggningsuppgifter eller query/hash.",
+  "api.settings.accounted.cid_invalid": "OB_ACC_CID måste vara ett giltigt UUID.",
+  "api.settings.accounted.key_invalid": "OB_ACC_KEY är ogiltig (minst 8 tecken, inga blanksteg eller shell-tecken).",
+  "api.settings.accounted.key_masked": "Den maskerade platshållaren kan inte sparas.",
+  "api.settings.accounted.test_not_configured": "Fyll i OB_ACC_URL, OB_ACC_CID och OB_ACC_KEY innan du testar anslutningen.",
+  "api.settings.accounted.test_ok": "Anslutning OK — Accounted nåddes.",
+  "api.settings.accounted.test_unauthorized": "Accounted avvisade API-nyckeln (HTTP {status}).",
+  "api.settings.accounted.test_timeout": "Timeout — Accounted svarade inte inom 5 sekunder.",
+  "api.settings.accounted.test_unreachable": "Inte nådd — kunde inte ansluta till Accounted. Kontrollera OB_ACC_URL och nätverket.",
+  "api.settings.accounted.test_http_error": "Accounted svarade med HTTP {status}.",
+  "api.settings.store.key_invalid": "Ogiltig butiksnyckel {key} (a-z, siffror, - och _, minst 2 tecken).",
+  "api.settings.store.name_required": "Butiksnamn krävs.",
+  "api.settings.store.url_invalid": "API-endpointen är ogiltig — ange en http/https-URL utan inloggningsuppgifter.",
+  "api.settings.store.test_mode_invalid": "test_mode måste vara true eller false.",
+  "api.settings.store.customer_type_invalid": "Kundtypsläge måste vara b2c_only eller b2c_b2b.",
+  "api.settings.store.date_invalid": "Ogiltigt datum för {field}: {value} (förväntar YYYY-MM-DD, 2000–2100).",
+  "api.settings.store.env_name_invalid": "Ogiltigt env-namn för {field}.",
+  "api.settings.store.window_order_invalid": "Ogiltigt fönster för {field}: slut {end} är före start {start}.",
+  "api.settings.store.duplicate": "Butiken {key} finns redan.",
+  "api.settings.store.window_start_missing": "Butiken saknar fönsterstart (order_cutoff) — sätt den först.",
+  "api.settings.store.rescan_unsupported": "Omskanning stöds inte i detta läge.",
+  "api.settings.store.db_error": "Databasfel: {detail}",
+  "api.settings.env_key.invalid_name": "Ogiltigt nyckelnamn: {name}",
+  "api.settings.env_key.sensitive": "Känsligt env-namn får inte skrivas via panelen: {name}",
+  "api.settings.env_key.not_allowed": "Endast API-nycklar (OB_STRIPE_KEY_*/OB_PS_KEY_*/STRIPE_API_KEY) får skrivas via panelen.",
+  "api.settings.env_key.value_too_short": "Nyckelvärdet måste vara minst 8 tecken.",
+  "api.settings.env_key.value_invalid": "Nyckelvärdet innehåller otillåtna tecken.",
+  "api.settings.env_file.write_failed": "Kunde inte skriva .env: {detail}",
+  "api.sync.busy": "En sync pågår redan — vänta tills den är klar.",
+  "api.sync.unsupported": "Sync stöds inte i detta läge.",
+  "api.sync.start_failed": "Kunde inte starta sync.",
+  "api.transfer.not_found": "Ordern finns inte.",
+  "api.transfer.discrepancy_not_found": "Avvikelsen finns inte.",
+  "api.transfer.not_blocked": "Ordern är inte blockerad.",
+  "api.transfer.unresolved_red": "{count} olösta röda avvikelser — lös dem först.",
+  "api.transfer.already_manual": "Ordern är redan markerad som manuell bokning.",
+  "api.transfer.not_manual": "Ordern är inte manuellt bokförd.",
+  "api.transfer.manual_state_unrestorable": "Kan inte återaktivera från state {state}.",
+  "api.transfer.manual_state_unknown": "Ursprungligt state saknas (äldre rad).",
+  "api.transfer.no_payments_selected": "Välj minst en betalningsrad.",
+  "api.transfer.duplicate_payment": "Betalningsraden {id} är vald flera gånger.",
+  "api.transfer.payment_scope_mismatch": "{selected} av {requested} valda rader tillhör den här ordern.",
+  "api.transfer.payment_sum_mismatch": "Valda rader summerar till {sum} öre, men ordern har {total} öre.",
+  "api.transfer.payment_currency_mismatch": "Betalningsrad {id} har fel valuta.",
+  "api.transfer.payment_amount_invalid": "Betalningsrad {id} har ett ogiltigt belopp.",
+  "api.transfer.payment_exceeds_total": "Betalningsrad {id} ({amount} öre) överstiger ordertotalen ({total} öre).",
+  "api.transfer.payment_not_found": "Betalningsraden {id} tillhör inte ordern.",
+  "api.transfer.no_vat_snapshot": "Ordern saknar moms-snapshot (inte klassificerad).",
+  "api.transfer.manual_cannot_book": "Ordern är manuell och kan inte bokföras via OrderBridge.",
+  "api.transfer.not_awaiting_approval": "Ordern väntar inte på godkännande (state={state}).",
+  "api.transfer.open_discrepancies": "{count} öppna avvikelser/varningar — lös dem först.",
+  "api.transfer.test_mode_blocked": "Butiken är i testläge — bokföring blockerad.",
+  "api.transfer.dry_run_blocked": "Dry-run-läget är aktivt — bokföring blockerad.",
+  "api.transfer.booking_unsupported": "Manuell bokföring stöds inte i detta läge.",
+  "api.transfer.already_booked": "Ordern är redan bokförd.",
+  "api.transfer.warning_open": "Öppen klassificeringsvarning: {warning}",
+  "api.transfer.export_failed": "Exporten misslyckades: {output}",
+  "api.transfer.export_no_invoice_id": "Exporten returnerade inget faktura-ID.",
+  "api.transfer.invoice_not_found": "Fakturan hittades inte i Accounted.",
+  "api.transfer.state_changed": "Orderns status ändrades under bokföringen — försök igen.",
+  "api.transfer.invoice_exists": "Fakturan finns redan i Accounted ({id}…) — inget nytt skapas. Radera utkastet i Accounted och försök igen.",
+  "api.transfer.retransfer_invalid_state": "Omföring behövs inte/tillåts inte i state {state}.",
+  "api.payout.not_found": "Utbetalningen finns inte.",
+  "api.payout.not_pending": "Utbetalningen är inte väntande (state={state}).",
+  "api.payout.test_mode_blocked": "Butiken är i testläge — utbetalningen kan inte bokföras.",
+  "api.payout.dry_run_blocked": "Dry-run-läget är aktivt — utbetalningen kan inte bokföras.",
+  "api.payout.booking_unsupported": "Bokföring av utbetalningar stöds inte i detta läge.",
+  "api.payout.bank_match_missing": "Ingen unik obokförd bankrad hittades för utbetalningen.",
+  "api.credit.invalid_input": "Retur/kredit-underlaget är ogiltigt.",
+  "api.credit.rows_sum_mismatch": "Raderna summerar till {sum} öre, men totalen är {total} öre.",
+  "api.credit.cap_exceeded": "Kreditgränsen överskrids: tidigare {previous} + nytt {requested} öre > faktura {invoice} öre.",
+  "api.credit.cap_exceeded_generic": "Kreditgränsen överskrids — beloppet överstiger fakturan.",
+  "api.credit.unknown_line": "Okänd rad: {description}",
+  "api.credit.line_cap_exceeded": "Raden {description} överstiger radens belopp.",
+  "api.credit.vat_rate_mismatch": "Momssatsen {actual} stämmer inte med radens {expected}."
+}
+</script>
+
+<script id="i18n-en" type="application/json">
+{
+  "common.cancel": "Cancel",
+  "common.save": "Save",
+  "common.saved": "Saved",
+  "common.saved_check": "Saved ✓",
+  "common.save_failed": "Could not save",
+  "common.error": "Error",
+  "common.back_to_orders": "← Back to orders",
+  "common.network_error": "Network error: {message}",
+  "common.http_error": "Failed (HTTP {status})",
+  "common.session_expired": "Session expired — log in again",
+  "header.home_title": "Back to PS orders",
+  "header.search_placeholder": "Search PS no / reference / txn ID…",
+  "header.language": "Language",
+  "header.language_aria": "Choose panel language",
+  "state_filter.all": "All states",
+  "state_filter.imported": "In progress (imported)",
+  "state_filter.validated": "In progress (validated)",
+  "state_filter.classified": "In progress (classified)",
+  "state_filter.accounted_created": "In progress (invoice created)",
+  "state_filter.synced": "Booked",
+  "state_filter.blocked": "Blocked",
+  "state_filter.failed": "Failed",
+  "state_filter.manual": "Manual booking",
+  "nav.payouts": "Stripe payouts",
+  "nav.settings": "Settings",
+  "nav.mode_live": "Mode: live",
+  "nav.mode_paused": "PAUSED — start",
+  "nav.change_password": "Change password",
+  "nav.logout": "Log out",
+  "nav.login_first": "Log in first",
+  "loading.logging_in": "Logging in…",
+  "state.imported": "In progress",
+  "state.validated": "In progress",
+  "state.classified": "In progress",
+  "state.accounted_created": "In progress",
+  "state.synced": "Booked",
+  "state.booked": "Booked",
+  "state.blocked": "Blocked",
+  "state.failed": "Failed",
+  "state.skipped": "Skipped",
+  "state.new": "In progress",
+  "state.deferred": "Deferred",
+  "state.manual": "Manual booking",
+  "state.awaiting_approval": "Awaiting approval",
+  "state.manual_badge": "MANUAL",
+  "state.manual_title": "Booked manually outside OrderBridge — the worker skips it",
+  "state.dry_run": "dry-run",
+  "state.dry_run_exported": "dry-run exported",
+  "state.resolved": "resolved",
+  "state.resolve": "Resolve",
+  "key_badge.ok": "OK",
+  "key_badge.warning": "Warning",
+  "key_badge.warning_title": "Only a global key — works only if it belongs to this store",
+  "key_badge.missing": "Missing",
+  "auth.password_placeholder": "Password",
+  "auth.login_button": "Log in",
+  "auth.footer": "OrderBridge panel · LAN-only",
+  "auth.too_many": "Too many attempts — wait a minute",
+  "auth.wrong_password": "Wrong password",
+  "auth.login_first_change_password": "Log in first — then you can change the password",
+  "password.title": "Change password",
+  "password.current_placeholder": "Current password",
+  "password.new_placeholder": "New password (min 8 characters)",
+  "password.confirm_placeholder": "New password again",
+  "password.note": "All other sessions are logged out. You stay logged in.",
+  "password.submit": "Change",
+  "password.changed": "✓ Password changed",
+  "password.fill_all": "Fill in all fields",
+  "password.mismatch": "New passwords do not match",
+  "password.too_short": "At least {min} characters",
+  "password.changing": "Changing…",
+  "password.failed_http": "Failed (HTTP {status})",
+  "payouts.empty": "No Stripe payouts collected yet.",
+  "payouts.description": "Stripe payouts. Fees are booked once per payout as a card cost.",
+  "payouts.mode_approve": "Booking mode: approve — pending payouts await manual approval; book each row below.",
+  "payouts.mode_auto": "Booked automatically after bank transaction import (K9/K10 protections apply).",
+  "payouts.table.store": "Store",
+  "payouts.table.date": "Date",
+  "payouts.table.net": "Net",
+  "payouts.table.fees": "Fees",
+  "payouts.table.gross": "Gross",
+  "payouts.table.state": "State",
+  "payouts.table.booked": "Booked",
+  "payouts.table.action": "Action",
+  "payouts.book": "Book",
+  "payouts.booking": "Booking…",
+  "payouts.book_confirm": "Book this Stripe payout in Accounted? The journal entry is booked directly using the accounts from Account mapping and requires a matching bank row. Only this row is booked.",
+  "payouts.booked_toast": "✓ Payout booked",
+  "payouts.book_failed": "Could not book",
+  "store.new.title": "New store",
+  "store.new.key_label": "Store key (a-z, digits, - and _ — becomes env prefix)",
+  "store.new.name_label": "Display name",
+  "store.new.name_placeholder": "My Shop AB",
+  "store.new.url_label": "API endpoint (base URL, /api is stripped automatically)",
+  "store.new.url_placeholder": "https://myshop.se",
+  "store.new.note": "Created in test mode with start date = today (imports only new orders). PS status: {2,3} (PS default).",
+  "store.new.create": "Create",
+  "store.new.created": "Store created ✓ — the PS key's env name is {env}",
+  "settings.language.label": "Panel language",
+  "settings.language.sv": "Svenska",
+  "settings.language.en": "English",
+  "settings.language.saved": "Saved ✓ — {language}",
+  "settings.language.save_failed": "Could not save the language",
+  "settings.tabs.general": "General",
+  "settings.tabs.account_mapping": "Account mapping",
+  "settings.account_mapping.title": "Account mapping",
+  "settings.account_mapping.description": "Ledger accounts for new journal entries. Only overrides are stored — an empty row or reset uses the default account.",
+  "settings.account_mapping.scope_note": "The mapping applies to all stores in the installation and affects future journal entries only. Already booked entries are never changed.",
+  "settings.account_mapping.accounted_title": "Accounts generated by Accounted — not configurable here",
+  "settings.account_mapping.accounted_2645": "2645 / 2614 are fictitious VAT rows for Stripe fees with net zero, generated via vat_code {kind: 'eu_services', rate: 0.25} on the fee row.",
+  "settings.account_mapping.accounted_underlag": "The supporting document row (box 21 purchase basis) is added automatically by Accounted's server.",
+  "settings.account_mapping.accounted_draft": "Invoice draft line accounts are assigned per line by Accounted at the draft stage. OrderBridge's mapping controls the voucher (mark-paid), not the draft.",
+  "settings.account_mapping.group.sales": "Revenue",
+  "settings.account_mapping.group.vat": "Output VAT",
+  "settings.account_mapping.group.balance": "Stripe and bank",
+  "settings.account_mapping.revenue_se_25": "Sales of goods 25 % Sweden",
+  "settings.account_mapping.revenue_se_12": "Sales of goods 12 % Sweden",
+  "settings.account_mapping.revenue_se_6": "Sales of goods 6 % Sweden",
+  "settings.account_mapping.revenue_export_goods": "Export of goods outside the EU",
+  "settings.account_mapping.revenue_eu_goods": "EU goods with reverse charge",
+  "settings.account_mapping.revenue_services_export": "Services exported outside the EU",
+  "settings.account_mapping.revenue_services_eu": "EU services with reverse charge",
+  "settings.account_mapping.vat_25": "Output VAT 25 %",
+  "settings.account_mapping.vat_12": "Output VAT 12 %",
+  "settings.account_mapping.vat_6": "Output VAT 6 %",
+  "settings.account_mapping.ar_stripe": "Stripe receivable",
+  "settings.account_mapping.bank": "Bank account for Stripe payouts",
+  "settings.account_mapping.stripe_fees": "Stripe fees (card and instant)",
+  "settings.account_mapping.default": "Default: {account}",
+  "settings.account_mapping.customized": "Customized",
+  "settings.account_mapping.save": "Save",
+  "settings.account_mapping.saving": "Saving…",
+  "settings.account_mapping.saved": "Saved ✓",
+  "settings.account_mapping.save_failed": "Could not save the account mapping",
+  "settings.account_mapping.reset_row": "Reset",
+  "settings.account_mapping.reset_all": "Reset all to defaults",
+  "settings.account_mapping.reset_all_confirm": "Reset all accounts to defaults? All customized values are removed when you save.",
+  "settings.account_mapping.invalid_account": "Enter exactly four digits.",
+  "settings.account_mapping.loading": "Loading account mapping…",
+  "settings.account_mapping.load_failed": "Could not load the account mapping.",
+  "settings.accounted.title": "Accounted connection",
+  "settings.accounted.key_configured_before": "Key configured and masked: ",
+  "settings.accounted.key_configured_after": ". The value is never shown in clear text — enter a new key to replace it.",
+  "settings.accounted.key_missing": "No Accounted key configured.",
+  "settings.accounted.key_placeholder_configured": "•••••••• (configured — leave empty to keep)",
+  "settings.accounted.key_placeholder": "Paste API key",
+  "settings.accounted.save": "Save",
+  "settings.accounted.test": "Test connection",
+  "settings.accounted.testing": "Testing…",
+  "settings.accounted.testing_status": "Testing connection…",
+  "settings.accounted.saving": "Saving…",
+  "settings.accounted.saved_complete": "Saved ✓ — takes effect at the next sync start",
+  "settings.accounted.saved_incomplete": "Saved — the connection is not complete yet",
+  "settings.accounted.saved_toast": "Accounted connection saved",
+  "settings.accounted.save_failed": "Could not save",
+  "settings.accounted.test_ok_fallback": "Connection OK",
+  "settings.accounted.test_failed_fallback": "Connection failed",
+  "settings.accounted.test_failed_status": "Test failed",
+  "settings.per_store_note": "Per-store settings. Active period = the window [start, end]: orders and payouts outside the window are never imported/booked — at year-end YOU move the window deliberately (e.g. to 2027-01-01 → 2027-12-31) only once the fiscal year exists in Accounted. Empty end date = open-ended. Rescan period re-fetches everything since start (dedupe skips handled items — only gaps are picked up). Key name = env variable in /opt/orderbridge/.env — values are pasted via the 🔑 button, never in the name field.",
+  "settings.timezone.label": "Installation timezone (bookkeeping calendar days — invoice dates, window edges, payout days):",
+  "settings.timezone.save": "Save",
+  "settings.timezone.saved": "Saved ✓",
+  "settings.timezone.invalid": "Invalid timezone",
+  "settings.timezone.save_failed": "Could not save",
+  "settings.booking_mode.label": "Booking mode (K4):",
+  "settings.booking_mode.auto": "auto — book automatically",
+  "settings.booking_mode.approve": "approve — manual per order + payout",
+  "settings.booking_mode.save": "Save",
+  "settings.booking_mode.current": "Current: {mode}",
+  "settings.booking_mode.description": "auto: OrderBridge exports and books orders and Stripe payouts automatically (K9 warnings + K10 checks still protect). approve: nothing is exported or booked automatically — each order and each payout is booked with its own Book button. The API key has full invoice scope in both modes.",
+  "settings.booking_mode.invalid": "Invalid booking mode",
+  "settings.booking_mode.confirm_auto": "Switch to auto booking? Pending orders and payouts will be booked automatically on the next sync (K9/K10 checks still apply).",
+  "settings.booking_mode.confirm_approve": "Switch to approve mode? Automatic export and payout booking stop; each order and each payout must be booked manually.",
+  "settings.booking_mode.saved_toast": "Booking mode: {mode}",
+  "settings.booking_mode.save_failed": "Could not save",
+  "settings.test_mode_confirm": "Turn off test mode? The store will then be booked for real in Accounted (next sync).",
+  "settings.new_store": "＋ New store",
+  "settings.readonly_note": "Currency and paid_state_ids are read-only (changed via configuration — contact support/README).",
+  "settings.table.store": "Store",
+  "settings.table.test_mode": "Test mode",
+  "settings.table.customer_type": "Customer type mode",
+  "settings.table.api_endpoint": "API endpoint",
+  "settings.table.currency": "Currency",
+  "settings.table.paid_state_ids": "paid_state_ids",
+  "settings.table.order_window": "Order window: start → end",
+  "settings.table.payout_window": "Payout window: start → end",
+  "settings.table.stripe_key": "Stripe key",
+  "settings.table.ps_key": "PS key",
+  "settings.table.actions": "",
+  "settings.test_badge": "TEST",
+  "settings.live_badge": "live",
+  "settings.customer_type.title": "Customer type mode per store — never affects VAT or amounts",
+  "settings.customer_type.b2c": "B2C only",
+  "settings.customer_type.b2c_b2b": "B2C+B2B",
+  "settings.customer_type.description": "B2C only: all customers are sent as private individuals. B2C+B2B: a VAT number on the delivery address produces a business invoice (company is ignored); empty = private individual. VAT and amounts are never affected.",
+  "settings.url_hint": "base URL — /api is added automatically",
+  "settings.date_start": "start",
+  "settings.date_open": "open",
+  "settings.key_set": "🔑 Set",
+  "settings.key_set_title": "Paste the key value into .env",
+  "settings.saved": "Saved",
+  "settings.scanning": "Scanning…",
+  "settings.scan_complete": "Scan complete — check the order list",
+  "settings.rescan": "Rescan",
+  "settings.rescan_title": "Re-fetch everything since window start (only picks up gaps)",
+  "settings.delete_store": "Delete store",
+  "settings.delete_title": "Delete store",
+  "settings.delete_warning": "Warning: All OB history for this store is deleted permanently. This cannot be undone.",
+  "settings.delete_invoice_note": "Invoices in Accounted and data in PrestaShop are NOT affected.",
+  "settings.delete_loading_stats": "Loading counts…",
+  "settings.delete_confirm": "Yes, delete the store",
+  "settings.delete_deleting": "Deleting…",
+  "settings.delete_success": "Store deleted: {name}",
+  "settings.delete_failed": "Could not delete the store",
+  "settings.delete_stats": "Transfers: {transfers} (booked: {synced})\nPrestaShop orders: {psOrders}\nStripe payouts: {payouts}",
+  "settings.delete_stats_failed": "Could not load counts.",
+  "settings.delete_stats_read_failed": "Could not read store statistics",
+  "settings.wizard.title": "Getting started with OrderBridge",
+  "settings.wizard.dismiss": "Dismiss guide",
+  "settings.wizard.dismissed": "Guide dismissed",
+  "settings.wizard.step1_title": "Accounted connection",
+  "settings.wizard.step1_before": "fill in the fields under",
+  "settings.wizard.step1_after": ", click {save} and then {test}.",
+  "settings.wizard.step2_title": "First store",
+  "settings.wizard.step2_with_store": "Set the PrestaShop key {env} via 🔑 Set on the store row.",
+  "settings.wizard.step2_no_store_link": "Create your first store",
+  "settings.wizard.step2_no_store_suffix": "(the existing store creator). Afterwards the exact PS key name is shown, OB_PS_KEY_<STOREKEY>.",
+  "settings.wizard.step3_title": "Done",
+  "settings.wizard.step3_before": "open",
+  "settings.wizard.step3_link": "sync status",
+  "settings.wizard.step3_after": "and verify that the next sync completes.",
+  "settings.wizard.note": "The guide never blocks existing installations and can be dismissed at any time.",
+  "settings.key_dialog.title": "Set {kind} key",
+  "settings.key_dialog.env_name": "Env name:",
+  "settings.key_dialog.placeholder": "Key value (sk_live_… / rk_live_… / PS key)",
+  "settings.key_dialog.note": "Written atomically to .env on the server. Activated automatically at the next sync/collect round. The value is never shown again.",
+  "settings.key_dialog.save": "Save",
+  "settings.key_dialog.no_env_name": "No env name — fill in the field and try again",
+  "settings.key_dialog.enter_key": "Enter the key first",
+  "settings.key_dialog.saved": "Key saved to .env ✓ — effective from the next sync/collect round",
+  "sync.status_title": "Sync status",
+  "sync.back_settings": "← Settings",
+  "sync.heading": "Sync",
+  "sync.run_now": "Run sync now",
+  "sync.starting": "Starting sync…",
+  "sync.running_button": "Sync running…",
+  "sync.running_id": "Sync running ({id}…)",
+  "sync.running_status": "Sync running — updating…",
+  "sync.poll_skipped": "The attempt was skipped — another sync is running…",
+  "sync.start_failed": "Could not start sync",
+  "sync.empty": "No sync has run yet.",
+  "sync.skipped_summary": "Last sync {when} was skipped ({trigger}): {error}",
+  "sync.summary_prefix": "Last sync ({trigger}) {when}",
+  "sync.imported": "imported",
+  "sync.exported": "exported",
+  "sync.failed": "failed",
+  "sync.failed_see_runs": "{failed} failed — see sync_runs.",
+  "sync.unknown_reason": "unknown reason",
+  "sync.store_fallback": "store",
+  "sync.store_errors": "Store errors",
+  "sync.no_runs": "No sync has run yet. The next sync start updates the status.",
+  "sync.table.last": "Last sync (sync_runs)",
+  "sync.table.imported": "Imported",
+  "sync.table.exported": "Exported",
+  "sync.table.failed": "Failed",
+  "sync.open_discrepancies": "Open discrepancies:",
+  "sync.test_mode": "TEST MODE (dry-run)",
+  "sync.orders_by_state": "Orders by state",
+  "sync.refresh": "Refresh",
+  "sync.show_orders": "Show orders",
+  "mode.paused_button": "PAUSED — start",
+  "mode.paused_banner": "ORDERBRIDGE PAUSED — no sync or booking is running",
+  "mode.live_button": "Mode: live",
+  "mode.start_confirm": "Start OrderBridge? Sync and booking resume (next timer round).",
+  "mode.paused_toast": "OrderBridge PAUSED — no sync is running",
+  "mode.started_toast": "OrderBridge started (live)",
+  "mode.test_mode_dry_run": "TEST MODE (dry-run)",
+  "dashboard.first_time_prefix": "First time?",
+  "dashboard.first_time_link": "Open the onboarding guide in Settings",
+  "dashboard.first_time_suffix": ".",
+  "transfers.empty": "No transfers match.",
+  "transfers.table.store": "Store",
+  "transfers.table.ps_order": "PS order",
+  "transfers.table.reference": "Reference",
+  "transfers.table.total": "Total",
+  "transfers.table.state": "State",
+  "transfers.table.attempts": "Attempts",
+  "transfers.table.draft": "Draft",
+  "transfer.detail.back": "← Back",
+  "transfer.detail.ps_order": "PS order #{id}",
+  "transfer.detail.ref": "(ref {ref})",
+  "transfer.detail.customer": "Customer:",
+  "transfer.detail.no_customer": "No customer details in the import",
+  "transfer.detail.delivery_address": "Delivery address:",
+  "transfer.detail.retry": "↻ Retry",
+  "transfer.detail.reactivate": "Re-activate (process in OrderBridge again)",
+  "transfer.detail.mark_manual": "Mark as manual booking",
+  "transfer.detail.unlock": "Unlock",
+  "transfer.detail.book": "Book",
+  "transfer.detail.retransfer": "Retransfer (new version)",
+  "transfer.detail.return_credit": "↩ Return / credit",
+  "transfer.detail.resolve_red_first": "Resolve red discrepancies first",
+  "transfer.detail.resolve_open_first": "Resolve open discrepancies/warnings first",
+  "transfer.detail.discrepancies": "Discrepancies",
+  "transfer.detail.vat_snapshot": "VAT snapshot",
+  "transfer.detail.frozen": "(frozen {date})",
+  "vat.line": "Line",
+  "vat.qty": "Qty",
+  "vat.unit_excl": "Unit excl",
+  "vat.sum_excl": "Sum excl",
+  "vat.vat": "VAT",
+  "vat.incl": "Incl",
+  "vat.total": "Total",
+  "payments.title": "Payments",
+  "payments.duplicate_note": "The PS 8.x Stripe module can register duplicate payment rows (one with txn ID, one without). Select the rows that make up the payment — they must sum exactly to the order total, then the order is unlocked and processed further.",
+  "payments.txn_missing": "txn missing",
+  "payments.use_selected": "Use selected and unlock",
+  "payments.selected": "Selected: {sum} of order total {total}",
+  "history.title": "History",
+  "manual.note_prompt": "Note (optional) — e.g. booked manually 25% VAT",
+  "manual.confirm_mark": "Mark as manual booking? The worker will skip this order completely — no validation, no export, no double booking.",
+  "manual.marked_toast": "✓ Marked as manual booking — the worker skips this order",
+  "manual.confirm_clear": "Re-activate the order? The worker will process it again (validation, export to Accounted) — only do this if you have NOT booked it manually.",
+  "manual.cleared_toast": "✓ Re-activated — the worker processes the order again",
+  "book.confirm": "Book the order in Accounted? If the invoice is missing it is created, issued (mark-sent) and booked paid (mark-paid using the account from Account mapping). Open discrepancies/warnings or test_mode/dry-run block it.",
+  "book.booking": "Booking…",
+  "book.done": "✓ Booked ({state})",
+  "book.done_toast": "✓ Order booked in Accounted",
+  "book.failed": "Could not book",
+  "retransfer.confirm": "Retransfer the order to a new invoice draft? If the draft already exists in Accounted the retransfer is refused; otherwise it is exported directly.",
+  "retransfer.exported_toast": "✓ Retransferred and exported (draft {id}…)",
+  "retransfer.waiting_toast": "Retransferred — waiting for export",
+  "retransfer.done_toast": "Retransferred",
+  "selectpay.required": "Select at least one payment row",
+  "selectpay.success": "✓ Payment selected — order unlocked, the next sync exports it",
+  "credit.title": "Return / credit — review case",
+  "credit.note_before_rates": "Creates a case for review. Nothing is exported to Accounted automatically (D18).",
+  "credit.note_after_rates": "Hard cap: total credited must not exceed the invoice; the line VAT rate must be {rates}.",
+  "credit.add_line": "+ Line",
+  "credit.reason_placeholder": "Reason (e.g. customer returned 1 pcs)",
+  "credit.submit": "Create return case",
+  "credit.cancel": "Cancel",
+  "credit.option_suffix": " ({rate}%, line incl {amount})",
+  "credit.qty_placeholder": "qty",
+  "credit.amount_placeholder": "amount incl",
+  "credit.created_toast": "Return case created (review_case)",
+  "api.auth.wrong_password": "Wrong password",
+  "api.auth.rate_limited": "Too many attempts — wait a minute",
+  "api.password.fields_required": "Fill in all fields",
+  "api.password.mismatch": "New passwords do not match",
+  "api.password.too_short": "At least {min} characters",
+  "api.password.current_wrong": "Current password is wrong",
+  "api.common.bad_request": "Invalid request",
+  "api.common.store_not_found": "Store not found",
+  "api.common.invalid_store_id": "Invalid store ID: {id}",
+  "api.common.no_fields": "Nothing to update",
+  "api.settings.ui.invalid_language": "Language must be sv or en",
+  "api.settings.bridge_mode.invalid": "Mode must be live or paused",
+  "api.settings.booking_mode.invalid": "Booking mode must be auto or approve",
+  "api.settings.timezone.invalid": "Invalid IANA timezone (e.g. {example})",
+  "api.settings.account_mapping.invalid_account": "The account for {key} must be exactly four digits (got \"{account}\").",
+  "api.settings.account_mapping.unknown_key": "Unknown account mapping key: {key}.",
+  "api.settings.account_mapping.empty": "No account mapping provided.",
+  "api.settings.account_mapping.save_failed": "Could not save the account mapping.",
+  "api.settings.accounted.activation_note": "Values are saved to .env (the source for new processes). The worker reads env at startup: changes take effect at the next sync start — in compose ob-sync restarts each round, in systemd prod at the next timer run.",
+  "api.settings.accounted.url_required": "OB_ACC_URL is required",
+  "api.settings.accounted.url_invalid": "OB_ACC_URL is invalid — provide an http/https URL without credentials or query/hash.",
+  "api.settings.accounted.cid_invalid": "OB_ACC_CID must be a valid UUID.",
+  "api.settings.accounted.key_invalid": "OB_ACC_KEY is invalid (at least 8 characters, no whitespace or shell characters).",
+  "api.settings.accounted.key_masked": "The masked placeholder cannot be saved.",
+  "api.settings.accounted.test_not_configured": "Fill in OB_ACC_URL, OB_ACC_CID and OB_ACC_KEY before testing the connection.",
+  "api.settings.accounted.test_ok": "Connection OK — Accounted was reached.",
+  "api.settings.accounted.test_unauthorized": "Accounted rejected the API key (HTTP {status}).",
+  "api.settings.accounted.test_timeout": "Timeout — Accounted did not respond within 5 seconds.",
+  "api.settings.accounted.test_unreachable": "Unreachable — could not connect to Accounted. Check OB_ACC_URL and the network.",
+  "api.settings.accounted.test_http_error": "Accounted responded with HTTP {status}.",
+  "api.settings.store.key_invalid": "Invalid store key {key} (a-z, digits, - and _, at least 2 characters).",
+  "api.settings.store.name_required": "Store name is required.",
+  "api.settings.store.url_invalid": "The API endpoint is invalid — provide an http/https URL without credentials.",
+  "api.settings.store.test_mode_invalid": "test_mode must be true or false.",
+  "api.settings.store.customer_type_invalid": "Customer type mode must be b2c_only or b2c_b2b.",
+  "api.settings.store.date_invalid": "Invalid date for {field}: {value} (expected YYYY-MM-DD, 2000–2100).",
+  "api.settings.store.env_name_invalid": "Invalid env name for {field}.",
+  "api.settings.store.window_order_invalid": "Invalid window for {field}: end {end} is before start {start}.",
+  "api.settings.store.duplicate": "Store {key} already exists.",
+  "api.settings.store.window_start_missing": "The store has no window start (order_cutoff) — set it first.",
+  "api.settings.store.rescan_unsupported": "Rescan is not supported in this mode.",
+  "api.settings.store.db_error": "Database error: {detail}",
+  "api.settings.env_key.invalid_name": "Invalid key name: {name}",
+  "api.settings.env_key.sensitive": "Sensitive env names cannot be written from the panel: {name}",
+  "api.settings.env_key.not_allowed": "Only API keys (OB_STRIPE_KEY_*/OB_PS_KEY_*/STRIPE_API_KEY) can be written from the panel.",
+  "api.settings.env_key.value_too_short": "The key value must be at least 8 characters.",
+  "api.settings.env_key.value_invalid": "The key value contains invalid characters.",
+  "api.settings.env_file.write_failed": "Could not write .env: {detail}",
+  "api.sync.busy": "A sync is already running — wait until it completes.",
+  "api.sync.unsupported": "Sync is not supported in this mode.",
+  "api.sync.start_failed": "Could not start sync.",
+  "api.transfer.not_found": "Transfer not found.",
+  "api.transfer.discrepancy_not_found": "Discrepancy not found.",
+  "api.transfer.not_blocked": "The transfer is not blocked.",
+  "api.transfer.unresolved_red": "{count} unresolved red discrepancies — resolve them first.",
+  "api.transfer.already_manual": "The transfer is already marked as a manual booking.",
+  "api.transfer.not_manual": "The transfer is not manually booked.",
+  "api.transfer.manual_state_unrestorable": "Cannot re-activate from state {state}.",
+  "api.transfer.manual_state_unknown": "Original state is missing (legacy row).",
+  "api.transfer.no_payments_selected": "Select at least one payment row.",
+  "api.transfer.duplicate_payment": "Payment row {id} is selected more than once.",
+  "api.transfer.payment_scope_mismatch": "{selected} of {requested} selected rows belong to this transfer.",
+  "api.transfer.payment_sum_mismatch": "Selected rows sum to {sum} öre, but the order total is {total} öre.",
+  "api.transfer.payment_currency_mismatch": "Payment row {id} has the wrong currency.",
+  "api.transfer.payment_amount_invalid": "Payment row {id} has an invalid amount.",
+  "api.transfer.payment_exceeds_total": "Payment row {id} ({amount} öre) exceeds the order total ({total} öre).",
+  "api.transfer.payment_not_found": "Payment row {id} does not belong to the order.",
+  "api.transfer.no_vat_snapshot": "The transfer has no VAT snapshot (not classified).",
+  "api.transfer.manual_cannot_book": "The transfer is manual and cannot be booked from OrderBridge.",
+  "api.transfer.not_awaiting_approval": "The transfer is not awaiting approval (state={state}).",
+  "api.transfer.open_discrepancies": "{count} open discrepancies/warnings — resolve them first.",
+  "api.transfer.test_mode_blocked": "The store is in test mode — booking is blocked.",
+  "api.transfer.dry_run_blocked": "Dry-run mode is active — booking is blocked.",
+  "api.transfer.booking_unsupported": "Manual booking is not supported in this mode.",
+  "api.transfer.already_booked": "The transfer is already booked.",
+  "api.transfer.warning_open": "Open classification warning: {warning}",
+  "api.transfer.export_failed": "Export failed: {output}",
+  "api.transfer.export_no_invoice_id": "The export returned no invoice ID.",
+  "api.transfer.invoice_not_found": "Invoice not found in Accounted.",
+  "api.transfer.state_changed": "The transfer state changed during booking — retry.",
+  "api.transfer.invoice_exists": "The invoice already exists in Accounted ({id}…) — nothing new is created. Delete the draft in Accounted and try again.",
+  "api.transfer.retransfer_invalid_state": "Retransfer is not needed/allowed in state {state}.",
+  "api.payout.not_found": "Payout not found.",
+  "api.payout.not_pending": "The payout is not pending (state={state}).",
+  "api.payout.test_mode_blocked": "The store is in test mode — the payout cannot be booked.",
+  "api.payout.dry_run_blocked": "Dry-run mode is active — the payout cannot be booked.",
+  "api.payout.booking_unsupported": "Payout booking is not supported in this mode.",
+  "api.payout.bank_match_missing": "No unique unbooked bank row was found for the payout.",
+  "api.credit.invalid_input": "The return/credit input is invalid.",
+  "api.credit.rows_sum_mismatch": "Rows sum to {sum} öre, but the total is {total} öre.",
+  "api.credit.cap_exceeded": "Credit cap exceeded: previous {previous} + new {requested} öre > invoice {invoice} öre.",
+  "api.credit.cap_exceeded_generic": "Credit cap exceeded — the amount exceeds the invoice.",
+  "api.credit.unknown_line": "Unknown line: {description}",
+  "api.credit.line_cap_exceeded": "Line {description} exceeds the line amount.",
+  "api.credit.vat_rate_mismatch": "VAT rate {actual} does not match the line's {expected}."
+}
+</script>
+
+<script>
+// ── HTML escaping helpers (unit-tested i tests/panel-security.test.ts) ──
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;' }
+const ATTR_ESCAPES = { ...HTML_ESCAPES, '"': '&quot;', "'": '&#39;' }
+const escapeHtml = (value) => String(value ?? '').replace(/[&<>]/g, (ch) => HTML_ESCAPES[ch])
+const escapeAttr = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ATTR_ESCAPES[ch])
+// ── end HTML escaping helpers ──
+const $ = (s, el=document) => el.querySelector(s)
+const view = $('#view')
+let csrf = null
+
+// ── i18n: svenska är default; engelska är fullständig spegling ──
+const I18N = {
+  sv: JSON.parse(document.getElementById('i18n-sv').textContent),
+  en: JSON.parse(document.getElementById('i18n-en').textContent),
+}
+const SUPPORTED_LANGS = ['sv', 'en']
+let currentLang = 'sv'
+let currentView = null
+let settingsTab = 'general'
+
+const normalizeLanguage = (value) => value === 'en' ? 'en' : 'sv'
+const languageName = (value) => t(normalizeLanguage(value) === 'en' ? 'settings.language.en' : 'settings.language.sv')
+
+function t(key, params = {}) {
+  const table = I18N[currentLang] ?? I18N.sv
+  const template = table[key] ?? I18N.sv[key]
+  if (template === undefined) return key
+  if (!params || typeof params !== 'object') return String(template)
+  return String(template).replace(/\{(\w+)\}/g, (_, name) => {
+    const value = params[name]
+    return value === undefined || value === null ? `{${name}}` : String(value)
+  })
+}
+
+function applyStaticI18n(root = document) {
+  for (const el of root.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n)
+  for (const el of root.querySelectorAll('[data-i18n-placeholder]')) el.setAttribute('placeholder', t(el.dataset.i18nPlaceholder))
+  for (const el of root.querySelectorAll('[data-i18n-title]')) el.setAttribute('title', t(el.dataset.i18nTitle))
+  for (const el of root.querySelectorAll('[data-i18n-aria-label]')) el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel))
+}
+
+function syncLanguageControls() {
+  document.documentElement.lang = currentLang
+  const headerSelect = $('#langSelect')
+  if (headerSelect) headerSelect.value = currentLang
+  const settingsSelect = $('#uiLanguageSel')
+  if (settingsSelect) settingsSelect.value = currentLang
+}
+
+function setLanguageLocal(language) {
+  currentLang = normalizeLanguage(language)
+  document.documentElement.lang = currentLang
+  applyStaticI18n()
+  if (typeof enableNav === 'function') enableNav(!!csrf)
+  syncLanguageControls()
+}
+
+function apiErrorMessage(json, status) {
+  if (json && typeof json.message_code === 'string') return t(json.message_code, json.message_params ?? {})
+  if (json?.reason) return String(json.reason)
+  if (json?.error) return String(json.error)
+  return status >= 400 ? t('common.http_error', { status }) : t('common.error')
+}
+
+async function rerenderCurrentView() {
+  if (typeof stopSyncPoll === 'function') stopSyncPoll()
+  if (!csrf) { showLogin(); return }
+  if (currentView) await currentView()
+  else await loadUiLanguage().then(() => dashboard())
+}
+
+async function loadUiLanguage() {
+  try {
+    const r = await api('GET', '/api/settings/ui')
+    setLanguageLocal(r.language)
+  } catch { /* login-sidan fortsätter på default svenska */ }
+}
+
+async function changeLanguage(language) {
+  const next = normalizeLanguage(language)
+  if (!csrf) { setLanguageLocal(next); return }
+  if (next === currentLang) { syncLanguageControls(); return }
+  const previous = currentLang
+  let r
+  try {
+    r = await api('POST', '/api/settings/ui', { language: next })
+  } catch {
+    setLanguageLocal(previous)
+    syncLanguageControls()
+    return
+  }
+  setLanguageLocal(r.language ?? next)
+  toast(t('settings.language.saved', { language: languageName(currentLang) }))
+  try { await rerenderCurrentView() } catch { /* api() visar felet och vyn kan laddas om manuellt */ }
+}
+
+const ore = (n) => n === null || n === undefined ? '—' : (n/100).toLocaleString('sv-SE', {minimumFractionDigits: 2}) + ' kr'
+const toast = (msg) => { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; setTimeout(() => t.style.display='none', 3500) }
+const apiError = (message, body, status) => Object.assign(new Error(message), { body, status })
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: { ...(body ? {'Content-Type':'application/json'} : {}), ...(method !== 'GET' ? {'X-CSRF-Token': csrf} : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  if (res.status === 401) { showLogin(); throw new Error(t('common.session_expired')) }
+  if (res.status === 403 && method !== 'GET') {
+    // csrf-krock: sessionen kan leva men token saknas (omstart) — förnya en gång och retry
+    const s = await fetch('/api/session').then(r => r.json()).catch(() => ({ csrfToken: null }))
+    if (s.csrfToken) {
+      csrf = s.csrfToken
+      const retry = await fetch(path, {
+        method,
+        headers: { ...(body ? {'Content-Type':'application/json'} : {}), 'X-CSRF-Token': csrf },
+        body: body ? JSON.stringify(body) : undefined,
+      })
+      if (retry.status === 401) { showLogin(); throw new Error(t('common.session_expired')) }
+      const rj = await retry.json().catch(() => ({}))
+      if (!retry.ok) {
+        const msg = apiErrorMessage(rj, retry.status)
+        toast(msg)
+        throw apiError(msg, rj, retry.status)
+      }
+      return rj
+    }
+    showLogin(); throw new Error(t('common.session_expired'))
+  }
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    const msg = apiErrorMessage(json, res.status)
+    toast(msg)
+    throw apiError(msg, json, res.status)
+  }
+  return json
+}
+
+// Nav-knapparna aktiveras/låses ENDAST här — en enda lista gör att en glömd
+// knapp inte kan smyga in när nya vyer läggs till.
+function enableNav(on) {
+  for (const id of ['changepw', 'logout', 'payoutsBtn', 'settingsBtn', 'modeBtn']) {
+    $('#' + id).disabled = !on
+    $('#' + id).title = on ? '' : t('nav.login_first')
+  }
+  const langSelect = $('#langSelect')
+  if (langSelect) langSelect.disabled = !on
+}
+
+function showLogin() {
+  csrf = null
+  currentView = null
+  enableNav(false)
+  view.innerHTML = `
+    <form id="loginForm" style="max-width:320px;margin:60px auto;text-align:center">
+      <p><input id="pw" type="password" placeholder="${escapeAttr(t('auth.password_placeholder'))}" style="width:100%"></p>
+      <button class="primary" style="width:100%">${escapeHtml(t('auth.login_button'))}</button>
+      <p class="muted">${escapeHtml(t('auth.footer'))}</p>
+    </form>`
+  $('#loginForm').addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const res = await fetch('/api/login', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({password: $('#pw').value}) })
+    if (!res.ok) { toast(res.status === 429 ? t('auth.too_many') : t('auth.wrong_password')); return }
+    const j = await res.json()
+    csrf = j.csrfToken
+    enableNav(true)
+    await loadUiLanguage()
+    await dashboard()
+  })
+}
+
+$('#logout').addEventListener('click', async () => { await api('POST','/api/logout'); showLogin() })
+
+// Logotypen tar användaren tillbaka till dashboard-vyn från andra vyer
+// (t.ex. Stripe-payouts).
+$('#homeBtn').addEventListener('click', () => { if (csrf) dashboard() })
+$('#changepw').addEventListener('click', () => {
+  if (!csrf) { toast(t('auth.login_first_change_password')); showLogin(); return }
+  // MDN-mönster: en dialog i taget, alla element via dlg.querySelector (aldrig globala id-uppslag), remove() vid stängd
+  const dlg = document.createElement('dialog')
+  dlg.innerHTML = `
+    <h3>${escapeHtml(t('password.title'))}</h3>
+    <p><input class="f-curpw" type="password" placeholder="${escapeAttr(t('password.current_placeholder'))}" style="width:100%"></p>
+    <p><input class="f-newpw" type="password" placeholder="${escapeAttr(t('password.new_placeholder'))}" style="width:100%"></p>
+    <p><input class="f-newpw2" type="password" placeholder="${escapeAttr(t('password.confirm_placeholder'))}" style="width:100%"></p>
+    <p class="f-status" style="color:#a33;min-height:20px;margin:6px 0"></p>
+    <p class="muted">${escapeHtml(t('password.note'))}</p>
+    <button class="primary f-go">${escapeHtml(t('password.submit'))}</button> <button class="f-cancel">${escapeHtml(t('common.cancel'))}</button>`
+  document.body.appendChild(dlg)
+  // klasser istället för id:n: inga globala $-uppslag inne i dialogen
+  const $d = (c) => dlg.querySelector(c)
+  const closeDlg = () => { dlg.close(); dlg.remove() }
+  const status = (msg, ok) => { const s = $d('.f-status'); s.textContent = msg; s.style.color = ok ? '#2a2' : '#a33' }
+  dlg.addEventListener('close', () => dlg.remove()) // Esc-tangenten också
+  $d('.f-cancel').addEventListener('click', closeDlg)
+  $d('.f-curpw').addEventListener('keydown', e => { if (e.key === 'Enter') $d('.f-go').click() })
+  $d('.f-newpw2').addEventListener('keydown', e => { if (e.key === 'Enter') $d('.f-go').click() })
+  $d('.f-go').addEventListener('click', async () => {
+    const cur = $d('.f-curpw').value, next = $d('.f-newpw').value, conf = $d('.f-newpw2').value
+    if (!cur || !next) { status(t('password.fill_all')); return }
+    if (next !== conf) { status(t('password.mismatch')); return }
+    if (next.length < 8) { status(t('password.too_short', { min: 8 })); return }
+    status(t('password.changing'), true)
+    $d('.f-go').disabled = true
+    try {
+      const res = await fetch('/api/password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify({ current: cur, next, confirm: conf }),
+      })
+      $d('.f-go').disabled = false
+      const json = await res.json().catch(() => ({}))
+      if (res.status === 403 || (res.status === 401 && json.error !== 'wrong_password')) {
+        closeDlg(); showLogin(); toast(t('common.session_expired')); return
+      }
+      if (!res.ok) { status(apiErrorMessage(json, res.status)); return }
+      status(t('password.changed'), true)
+      setTimeout(closeDlg, 1200)
+    } catch (e) { $d('.f-go').disabled = false; status(t('common.network_error', { message: e.message })) }
+  })
+  dlg.showModal()
+})
+$('#q').addEventListener('input', () => listTransfers())
+$('#stateFilter').addEventListener('change', () => listTransfers())
+$('#payoutsBtn').addEventListener('click', () => payoutsView())
+$('#settingsBtn').addEventListener('click', () => settingsView())
+$('#langSelect').addEventListener('change', (e) => changeLanguage(e.target.value))
+
+// Stripe-payouts-vyn: en rad per utbetalning med state, netto, avgifter och
+// bokföringsstatus. Beloppen kommer i KRONOR från API:t (till skillnad från
+// transfers som är i öre) — därför egen formaterare.
+const kr = (n) => n === null || n === undefined ? '—' : n.toLocaleString('sv-SE', {minimumFractionDigits: 2}) + ' kr'
+
+// Nyckelstatus-badge — trafikljusmodell:
+// OK (gronn) = egen nyckel konfigurerad och hittad i .env
+// VARNING (gul) = enbart global fallback — fungerar bara om den globala
+//   nyckeln verkligen tillhor den har butiken (annars hamtar collect felkontos payouts)
+// SAKNAS (rod) = ingen nyckel alls — collect hoppar butiken
+const keyBadge = (s) => s === 'per_store' ? `<span class="state synced">${escapeHtml(t('key_badge.ok'))}</span>`
+  : s === 'global' ? `<span class="state failed" title="${escapeAttr(t('key_badge.warning_title'))}">${escapeHtml(t('key_badge.warning'))}</span>`
+  : `<span class="state blocked">${escapeHtml(t('key_badge.missing'))}</span>`
+
+const psKeyEnvFor = (storeKey) => 'OB_PS_KEY_' + String(storeKey ?? '').toUpperCase().replace(/-/g, '_')
+const paidStateIdsText = (ids) => '{' + (Array.isArray(ids) ? ids.join(',') : '') + '}'
+
+// Visningsstatus: samma ord för samma sak i PS- och Stripe-delarna.
+// Tekniska states finns kvar i DB/API — mappningen
+// är enbart kosmetik i panelen:
+//   Bokförd (grön)  = klart hela vägen i Accounted (order synced / payout booked)
+//   Pågår (gul)     = pipelinen arbetar (imported/validated/classified/accounted_created/new)
+//   Blockerad (röd) = väntar på manuell granskning
+//   Fel (röd)       = misslyckat exportförsök (retrybar)
+//   Skippad (grå)   = avsiktligt utanför (cutoff/fönster)
+const DISPLAY = { imported:'state.imported', validated:'state.validated', classified:'state.classified', accounted_created:'state.accounted_created',
+  synced:'state.synced', booked:'state.booked', blocked:'state.blocked', failed:'state.failed', skipped:'state.skipped', new:'state.new',
+  deferred:'state.deferred', manual:'state.manual' }
+// Färgklass: återanvänder befintlig CSS (synced=grön, blocked/failed=röd,
+// gula mellanstates, skipped=grå).
+const dispState = (s) => {
+  const state = s ?? ''
+  const label = Object.prototype.hasOwnProperty.call(DISPLAY, state) ? t(DISPLAY[state]) : state
+  return `<span class="state ${escapeAttr(state)}" title="${escapeAttr(state)}">${escapeHtml(label)}</span>`
+}
+
+async function payoutsView() {
+  if (!csrf) return
+  currentView = payoutsView
+  const [{ payouts }, booking] = await Promise.all([
+    api('GET', '/api/payouts'),
+    api('GET', '/api/settings/booking-mode'),
+  ])
+  if (!payouts.length) { view.innerHTML = `<p class="muted">${escapeHtml(t('payouts.empty'))}</p>`; return }
+  const approve = booking.mode === 'approve'
+  view.innerHTML = `<p class="muted">${escapeHtml(t('payouts.description'))} ${approve
+    ? `<b>${escapeHtml(t('payouts.mode_approve'))}</b>`
+    : escapeHtml(t('payouts.mode_auto'))}</p>
+  <table>
+    <thead><tr><th>${escapeHtml(t('payouts.table.store'))}</th><th>${escapeHtml(t('payouts.table.date'))}</th><th class="num">${escapeHtml(t('payouts.table.net'))}</th><th class="num">${escapeHtml(t('payouts.table.fees'))}</th><th class="num">${escapeHtml(t('payouts.table.gross'))}</th><th>${escapeHtml(t('payouts.table.state'))}</th><th>${escapeHtml(t('payouts.table.booked'))}</th><th>${escapeHtml(t('payouts.table.action'))}</th></tr></thead>
+    <tbody>${payouts.map(p => `
+      <tr>
+        <td class="muted">${escapeHtml(p.store_name ?? p.store_key ?? '—')}</td>
+        <td>${escapeHtml(p.payout_date)}</td>
+        <td class="num">${escapeHtml(kr(p.amount_net))}</td>
+        <td class="num">${escapeHtml(kr(p.amount_fees))}</td>
+        <td class="num">${escapeHtml(kr(p.amount_gross))}</td>
+        <td>${dispState(p.state)}${approve && p.state === 'new' ? ` <span class="state blocked" title="${escapeAttr(t('state.awaiting_approval'))}">${escapeHtml(t('state.awaiting_approval'))}</span>` : ''}${p.blocked_reason ? `<div class="muted" style="font-size:11px">${escapeHtml(p.blocked_reason)}</div>` : ''}</td>
+        <td>${p.journal_entry_id ? '✓' : '—'}</td>
+        <td>${p.state === 'new' ? `<button class="bookPayout primary" data-id="${escapeAttr(p.id)}">${escapeHtml(t('payouts.book'))}</button>` : '—'}</td>
+      </tr>`).join('')}</tbody></table>
+  <p class="muted" style="margin-top:8px"><a href="#" id="backToTransfers">${escapeHtml(t('common.back_to_orders'))}</a></p>`
+  $('#backToTransfers').addEventListener('click', (e) => { e.preventDefault(); listTransfers() })
+  for (const btn of view.querySelectorAll('.bookPayout')) {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.id
+      if (!confirm(t('payouts.book_confirm'))) return
+      btn.disabled = true; btn.textContent = t('payouts.booking')
+      try {
+        const r = await api('POST', `/api/payouts/${encodeURIComponent(id)}/book`)
+        toast(r.ok ? t('payouts.booked_toast') : apiErrorMessage(r, 200))
+        await payoutsView()
+      } catch (e) {
+        btn.disabled = false; btn.textContent = t('payouts.book')
+      }
+    })
+  }
+}
+
+// Befintliga butiksskaparen. Används både av ＋ New store och onboardingens
+// steg 2 så guiden inte duplicerar formuläret.
+function openNewStoreDialog() {
+  const dlg = document.createElement('dialog')
+  dlg.innerHTML = `
+    <h3>${escapeHtml(t('store.new.title'))}</h3>
+    <p><label>${escapeHtml(t('store.new.key_label'))}<br>
+    <input class="f-key" placeholder="myshop_se" style="width:100%"></label></p>
+    <p class="muted" style="font-size:12px;margin:2px 0">${escapeHtml(t('settings.key_dialog.env_name'))} <b class="f-psenv">OB_PS_KEY_&lt;STOREKEY&gt;</b></p>
+    <p><label>${escapeHtml(t('store.new.name_label'))}<br><input class="f-name" placeholder="${escapeAttr(t('store.new.name_placeholder'))}" style="width:100%"></label></p>
+    <p><label>${escapeHtml(t('store.new.url_label'))}<br><input class="f-url" placeholder="${escapeAttr(t('store.new.url_placeholder'))}" style="width:100%"></label></p>
+    <p class="f-status" style="color:#a33;min-height:20px;margin:6px 0"></p>
+    <p class="muted" style="font-size:11px">${escapeHtml(t('store.new.note'))}</p>
+    <button class="primary f-go">${escapeHtml(t('store.new.create'))}</button> <button class="f-cancel">${escapeHtml(t('common.cancel'))}</button>`
+  document.body.appendChild(dlg)
+  const $d = (c) => dlg.querySelector(c)
+  const closeDlg = () => { dlg.close(); dlg.remove() }
+  const status = (msg, ok) => { const s = $d('.f-status'); s.textContent = msg; s.style.color = ok ? '#2a2' : '#a33' }
+  const updatePsEnvName = () => {
+    const raw = $d('.f-key').value.trim().toLowerCase()
+    $d('.f-psenv').textContent = raw ? psKeyEnvFor(raw) : 'OB_PS_KEY_<STOREKEY>'
+  }
+  dlg.addEventListener('close', () => dlg.remove())
+  $d('.f-cancel').addEventListener('click', closeDlg)
+  $d('.f-key').addEventListener('input', updatePsEnvName)
+  $d('.f-go').addEventListener('click', async () => {
+    $d('.f-go').disabled = true
+    try {
+      const r = await api('POST', '/api/settings/stores', { key: $d('.f-key').value.trim(), name: $d('.f-name').value.trim(), ps_url: $d('.f-url').value.trim() })
+      if (r.ok) {
+        const envName = psKeyEnvFor(r.storeKey || $d('.f-key').value.trim())
+        $d('.f-psenv').textContent = envName
+        status(t('store.new.created', { env: envName }), true)
+        setTimeout(() => { closeDlg(); settingsView() }, 1500)
+      } else { status(apiErrorMessage(r, 200), false); $d('.f-go').disabled = false }
+    } catch { $d('.f-go').disabled = false }
+  })
+  dlg.showModal()
+}
+
+// Settings-vyn — per-butiks cutoff-datum + API-nyckelSTATUS.
+// Nyckelvärden visas ALDRIG (de bor i .env på burken); endast om env-variabeln
+// finns (ok) eller saknas (missing) i panel-processens miljö.
+function settingsTabsHtml() {
+  const general = settingsTab !== 'account_mapping'
+  return `<div class="btnrow" role="tablist" aria-label="${escapeAttr(t('nav.settings'))}">
+    <button type="button" role="tab" id="settingsTabGeneral" class="${general ? 'primary' : ''}" aria-selected="${general ? 'true' : 'false'}">${escapeHtml(t('settings.tabs.general'))}</button>
+    <button type="button" role="tab" id="settingsTabAccountMapping" class="${general ? '' : 'primary'}" aria-selected="${general ? 'false' : 'true'}">${escapeHtml(t('settings.tabs.account_mapping'))}</button>
+  </div>`
+}
+
+function bindSettingsTabs() {
+  const general = $('#settingsTabGeneral')
+  const mapping = $('#settingsTabAccountMapping')
+  if (general) general.addEventListener('click', () => { settingsTab = 'general'; settingsView() })
+  if (mapping) mapping.addEventListener('click', () => { settingsTab = 'account_mapping'; settingsView() })
+}
+
+async function settingsView() {
+  if (!csrf) return
+  currentView = settingsView
+  if (settingsTab === 'account_mapping') return accountMappingsView()
+  return generalSettingsView()
+}
+
+async function generalSettingsView() {
+  if (!csrf) return
+  currentView = settingsView
+  const [stores, tzInfo, booking, accounted, onboarding] = await Promise.all([
+    api('GET', '/api/settings/stores'),
+    api('GET', '/api/timezone'), // installationens tidszon
+    api('GET', '/api/settings/booking-mode'), // auto/approve
+    api('GET', '/api/settings/accounted'), // Accounted-anslutning
+    api('GET', '/api/onboarding'), // wizardvillkor
+  ])
+  if (onboarding.show_wizard) sessionStorage.setItem('ob_onboarding_active', '1')
+  const onboardingActive = sessionStorage.getItem('ob_onboarding_active') === '1'
+  const wizardVisible = (onboarding.show_wizard || onboardingActive) && !onboarding.dismissed && stores.length <= 1
+  const step1Done = onboarding.accounted_ready === true
+  const step2Done = stores.length > 0
+  const firstStore = stores[0]
+  const firstStorePsEnv = firstStore ? (firstStore.ps_key_env || psKeyEnvFor(firstStore.key)) : null
+  const accKeyPlaceholder = accounted.key_configured
+    ? t('settings.accounted.key_placeholder_configured')
+    : t('settings.accounted.key_placeholder')
+  const wizardHtml = !wizardVisible ? '' : `
+    <div class="wizard" id="onboardingWizard">
+      <div style="display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap">
+        <h3>${escapeHtml(t('settings.wizard.title'))}</h3>
+        <button id="wizardDismiss">${escapeHtml(t('settings.wizard.dismiss'))}</button>
+      </div>
+      <ol>
+        <li class="${step1Done ? 'done' : ''}">${step1Done ? '✓' : '<b>1.</b>'} <b>${escapeHtml(t('settings.wizard.step1_title'))}:</b> ${escapeHtml(t('settings.wizard.step1_before'))} <a href="#accountedSection">${escapeHtml(t('settings.wizard.step1_title'))}</a>${escapeHtml(t('settings.wizard.step1_after', { save: t('settings.accounted.save'), test: t('settings.accounted.test') }))}</li>
+        <li class="${step2Done ? 'done' : ''}">${step2Done ? '✓' : '<b>2.</b>'} <b>${escapeHtml(t('settings.wizard.step2_title'))}:</b> ${firstStore
+          ? escapeHtml(t('settings.wizard.step2_with_store', { env: firstStorePsEnv ?? '' }))
+          : `<a href="#" id="wizardNewStore">${escapeHtml(t('settings.wizard.step2_no_store_link'))}</a> ${escapeHtml(t('settings.wizard.step2_no_store_suffix'))}`}</li>
+        <li class="${step2Done ? 'done' : ''}">${step2Done ? '✓' : '<b>3.</b>'} <b>${escapeHtml(t('settings.wizard.step3_title'))}:</b> <a href="#" id="wizardSyncLink">${escapeHtml(t('settings.wizard.step3_before'))} ${escapeHtml(t('settings.wizard.step3_link'))}</a> ${escapeHtml(t('settings.wizard.step3_after'))}</li>
+      </ol>
+      <p class="muted" style="font-size:11px;margin:4px 0 0">${escapeHtml(t('settings.wizard.note'))}</p>
+    </div>`
+  view.innerHTML = `${settingsTabsHtml()}${wizardHtml}
+  <div class="accounted-box">
+    <label><b>${escapeHtml(t('settings.language.label'))}:</b>
+      <select id="uiLanguageSel" aria-label="${escapeAttr(t('header.language_aria'))}">
+        <option value="sv" ${currentLang === 'sv' ? 'selected' : ''}>${escapeHtml(t('settings.language.sv'))}</option>
+        <option value="en" ${currentLang === 'en' ? 'selected' : ''}>${escapeHtml(t('settings.language.en'))}</option>
+      </select>
+    </label>
+  </div>
+  <div class="accounted-box" id="accountedSection">
+    <h3>${escapeHtml(t('settings.accounted.title'))}</h3>
+    <p class="muted" style="font-size:12px;margin:0 0 6px">${escapeHtml(accounted.note_code ? t(accounted.note_code) : (accounted.note ?? ''))}</p>
+    <label>OB_ACC_URL <input id="accUrl" value="${escapeAttr(accounted.url ?? '')}" placeholder="http://localhost:3000/api/v1" style="width:min(100%,460px)"></label>
+    <label>OB_ACC_CID <input id="accCid" value="${escapeAttr(accounted.cid ?? '')}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" style="width:min(100%,460px)"></label>
+    <label>OB_ACC_KEY <input id="accKey" type="password" autocomplete="off" value="" placeholder="${escapeAttr(accKeyPlaceholder)}" style="width:min(100%,460px)"></label>
+    <p class="muted" style="font-size:12px;margin:2px 0 6px">${accounted.key_configured
+      ? `${escapeHtml(t('settings.accounted.key_configured_before'))}<b>••••••••</b>${escapeHtml(t('settings.accounted.key_configured_after'))}`
+      : escapeHtml(t('settings.accounted.key_missing'))}</p>
+    <p><button id="accSave" class="primary">${escapeHtml(t('settings.accounted.save'))}</button> <button id="accTest">${escapeHtml(t('settings.accounted.test'))}</button> <span id="accStatus" style="font-size:12px"></span></p>
+  </div>
+  <p class="muted">${escapeHtml(t('settings.per_store_note'))}</p>
+  <p style="margin-top:6px">${escapeHtml(t('settings.timezone.label'))} <input id="tzInput" value="${escapeAttr(tzInfo.tz)}" placeholder="Europe/Stockholm" style="width:170px"> <button id="tzSave" class="primary">${escapeHtml(t('settings.timezone.save'))}</button> <span id="tzStatus" style="font-size:12px"></span></p>
+  <p style="margin-top:6px"><b>${escapeHtml(t('settings.booking_mode.label'))}</b>
+    <select id="bookingModeSel">
+      <option value="auto" ${booking.mode === 'auto' ? 'selected' : ''}>${escapeHtml(t('settings.booking_mode.auto'))}</option>
+      <option value="approve" ${booking.mode === 'approve' ? 'selected' : ''}>${escapeHtml(t('settings.booking_mode.approve'))}</option>
+    </select>
+    <button id="bookingModeSave" class="primary">${escapeHtml(t('settings.booking_mode.save'))}</button>
+    <span id="bookingModeStatus" class="muted">${escapeHtml(t('settings.booking_mode.current', { mode: booking.mode }))}</span>
+  </p>
+  <p class="muted" style="font-size:12px;margin-top:2px">${escapeHtml(t('settings.booking_mode.description'))}</p>
+  <p style="margin-top:6px"><button class="primary" id="newStoreBtn">${escapeHtml(t('settings.new_store'))}</button></p>
+  <p class="muted" style="font-size:12px;margin:6px 0">${escapeHtml(t('settings.readonly_note'))}</p>
+  <table>
+    <thead><tr><th>${escapeHtml(t('settings.table.store'))}</th><th>${escapeHtml(t('settings.table.test_mode'))}</th><th>${escapeHtml(t('settings.table.customer_type'))}</th><th>${escapeHtml(t('settings.table.api_endpoint'))}</th><th>${escapeHtml(t('settings.table.currency'))}</th><th>${escapeHtml(t('settings.table.paid_state_ids'))}</th><th>${escapeHtml(t('settings.table.order_window'))}</th><th>${escapeHtml(t('settings.table.payout_window'))}</th><th>${escapeHtml(t('settings.table.stripe_key'))}</th><th>${escapeHtml(t('settings.table.ps_key'))}</th><th>${escapeHtml(t('settings.table.actions'))}</th></tr></thead>
+    <tbody>${stores.map(s => `
+      <tr data-id="${escapeAttr(s.id)}" data-tm0="${s.test_mode ? '1' : '0'}">
+        <td><b>${escapeHtml(s.name ?? s.key)}</b><div class="muted" style="font-size:11px">${escapeHtml(s.key)}</div></td>
+        <td style="white-space:nowrap"><label style="font-size:12px"><input type="checkbox" class="f-tm" ${s.test_mode ? 'checked' : ''}> ${s.test_mode ? `<b style="color:#a83">${escapeHtml(t('settings.test_badge'))}</b>` : escapeHtml(t('settings.live_badge'))}</label></td>
+        <td><select class="f-ctm" title="${escapeAttr(t('settings.customer_type.title'))}">
+          <option value="b2c_only" ${(s.customer_type_mode ?? 'b2c_only') === 'b2c_only' ? 'selected' : ''}>${escapeHtml(t('settings.customer_type.b2c'))}</option>
+          <option value="b2c_b2b" ${(s.customer_type_mode ?? 'b2c_only') === 'b2c_b2b' ? 'selected' : ''}>${escapeHtml(t('settings.customer_type.b2c_b2b'))}</option>
+        </select><div class="muted" style="font-size:11px;max-width:250px">${escapeHtml(t('settings.customer_type.description'))}</div></td>
+        <td style="white-space:nowrap"><input class="f-url" value="${escapeAttr(s.ps_url ?? '')}" placeholder="https://domain.se" style="width:180px"><div class="muted" style="font-size:11px">${escapeHtml(t('settings.url_hint'))}</div></td>
+        <td>${escapeHtml(s.currency ?? 'SEK')}</td>
+        <td><code>${escapeHtml(paidStateIdsText(s.paid_state_ids))}</code></td>
+        <td><input class="f-oc" value="${escapeAttr(s.order_cutoff ?? '')}" placeholder="${escapeAttr(t('settings.date_start'))}" style="width:88px"> → <input class="f-oe" value="${escapeAttr(s.order_window_end ?? '')}" placeholder="${escapeAttr(t('settings.date_open'))}" style="width:88px"></td>
+        <td><input class="f-pc" value="${escapeAttr(s.payout_cutoff ?? '')}" placeholder="${escapeAttr(t('settings.date_start'))}" style="width:88px"> → <input class="f-pe" value="${escapeAttr(s.payout_window_end ?? '')}" placeholder="${escapeAttr(t('settings.date_open'))}" style="width:88px"></td>
+        <td><input class="f-sk" value="${escapeAttr(s.stripe_key_env ?? s.stripe_key_pattern)}" placeholder="${escapeAttr(s.stripe_key_pattern)}" style="width:130px"> ${keyBadge(s.stripe_key_status)} <button class="f-setkey" data-kind="stripe" data-pattern="${escapeAttr(s.stripe_key_pattern)}" title="${escapeAttr(t('settings.key_set_title'))}">${escapeHtml(t('settings.key_set'))}</button></td>
+        <td><input class="f-pk" value="${escapeAttr(s.ps_key_env ?? s.ps_key_pattern)}" placeholder="${escapeAttr(s.ps_key_pattern)}" style="width:130px"> ${keyBadge(s.ps_key_status)} <button class="f-setkey" data-kind="ps" data-pattern="${escapeAttr(s.ps_key_pattern)}" title="${escapeAttr(t('settings.key_set_title'))}">${escapeHtml(t('settings.key_set'))}</button></td>
+        <td><button class="f-save primary">${escapeHtml(t('common.save'))}</button> <button class="f-rescan" title="${escapeAttr(t('settings.rescan_title'))}">${escapeHtml(t('settings.rescan'))}</button> <button class="f-delete" title="${escapeAttr(t('settings.delete_title'))}">${escapeHtml(t('settings.delete_store'))}</button></td>
+      </tr>`).join('')}</tbody></table>
+  <p class="muted" style="margin-top:8px"><a href="#" id="backToTransfers2">${escapeHtml(t('common.back_to_orders'))}</a></p>`
+  bindSettingsTabs()
+  $('#uiLanguageSel').addEventListener('change', (e) => changeLanguage(e.target.value))
+  $('#backToTransfers2').addEventListener('click', (e) => { e.preventDefault(); listTransfers() })
+
+  // Accounted-anslutning — spara till .env eller testa mot Accounted.
+  $('#accSave').addEventListener('click', async () => {
+    const btn = $('#accSave')
+    const st = $('#accStatus')
+    const key = $('#accKey').value.trim()
+    const payload = { url: $('#accUrl').value.trim(), cid: $('#accCid').value.trim() }
+    if (key) payload.key = key
+    btn.disabled = true
+    st.textContent = t('settings.accounted.saving'); st.style.color = ''
+    try {
+      const r = await api('POST', '/api/settings/accounted', payload)
+      st.textContent = r.complete
+        ? t('settings.accounted.saved_complete')
+        : t('settings.accounted.saved_incomplete')
+      st.style.color = r.complete ? '#2a2' : '#b80'
+      toast(t('settings.accounted.saved_toast'))
+      setTimeout(() => settingsView(), 1300)
+    } catch (e) {
+      st.textContent = e.message || t('settings.accounted.save_failed'); st.style.color = '#a33'; btn.disabled = false
+    }
+  })
+  $('#accTest').addEventListener('click', async () => {
+    const btn = $('#accTest')
+    const st = $('#accStatus')
+    btn.disabled = true; btn.textContent = t('settings.accounted.testing')
+    st.textContent = t('settings.accounted.testing_status'); st.style.color = ''
+    try {
+      const r = await api('POST', '/api/settings/accounted/test')
+      const resultText = r.message_code
+        ? apiErrorMessage(r, 200)
+        : (r.message ?? (r.ok ? t('settings.accounted.test_ok_fallback') : t('settings.accounted.test_failed_fallback')))
+      st.textContent = (r.ok ? '✓ ' : '') + resultText
+      st.style.color = r.ok ? '#2a2' : '#a33'
+    } catch (e) {
+      st.textContent = e.message || t('settings.accounted.test_failed_status'); st.style.color = '#a33'
+    } finally {
+      btn.disabled = false; btn.textContent = t('settings.accounted.test')
+    }
+  })
+
+  // Onboarding-guiden (avfärdbar, blockar aldrig befintliga användare).
+  if ($('#wizardDismiss')) $('#wizardDismiss').addEventListener('click', async () => {
+    try {
+      await api('POST', '/api/onboarding/dismiss')
+      sessionStorage.removeItem('ob_onboarding_active')
+      toast(t('settings.wizard.dismissed'))
+      await settingsView()
+    } catch { /* api() visar felet */ }
+  })
+  if ($('#wizardNewStore')) $('#wizardNewStore').addEventListener('click', (e) => {
+    e.preventDefault()
+    openNewStoreDialog()
+  })
+  if ($('#wizardSyncLink')) $('#wizardSyncLink').addEventListener('click', (e) => {
+    e.preventDefault()
+    syncStatusView()
+  })
+
+  // Växla auto/approve — tydlig bekräftelse + resultatfeedback.
+  $('#bookingModeSave').addEventListener('click', async () => {
+    const btn = $('#bookingModeSave')
+    const st = $('#bookingModeStatus')
+    const next = $('#bookingModeSel').value
+    if (next !== 'auto' && next !== 'approve') { st.textContent = t('settings.booking_mode.invalid'); st.style.color = '#a33'; return }
+    if (next !== booking.mode) {
+      const msg = t(next === 'auto' ? 'settings.booking_mode.confirm_auto' : 'settings.booking_mode.confirm_approve')
+      if (!confirm(msg)) return
+    }
+    btn.disabled = true
+    try {
+      const r = await api('POST', '/api/settings/booking-mode', { mode: next })
+      if (r.ok) {
+        st.textContent = `${t('settings.booking_mode.current', { mode: r.mode })} ✓`; st.style.color = '#2a2'
+        toast(t('settings.booking_mode.saved_toast', { mode: r.mode }))
+        setTimeout(() => settingsView(), 900)
+      } else {
+        st.textContent = apiErrorMessage(r, 200); st.style.color = '#a33'; btn.disabled = false
+      }
+    } catch (e) { st.textContent = e.message || t('settings.booking_mode.save_failed'); st.style.color = '#a33'; btn.disabled = false }
+  })
+  // installationens tidszon — IANA-namnet valideras server-side (400 vid ogiltigt)
+  $('#tzSave').addEventListener('click', async () => {
+    const btn = $('#tzSave'); btn.disabled = true
+    const st = $('#tzStatus')
+    try {
+      const r = await api('POST', '/api/timezone', { tz: $('#tzInput').value.trim() })
+      if (r.ok) { st.textContent = t('settings.timezone.saved'); st.style.color = '#2a2'; setTimeout(() => settingsView(), 1000) }
+      else { st.textContent = r.message_code ? apiErrorMessage(r, 200) : (r.reason ?? t('settings.timezone.invalid')); st.style.color = '#a33'; btn.disabled = false }
+    } catch (e) { st.textContent = e.message || t('settings.timezone.save_failed'); st.style.color = '#a33'; btn.disabled = false }
+  })
+  // ＋ Ny butik — skapar raden i stores med säkra defaults (repo sätter
+  // test_mode=true + cutoff=idag; utan cutoff skulle en ny shop importera
+  // hela sin orderhistorik). Efteråt: fyll i nycklar via 🔑 och skjut upp
+  // testläget när räkenskapsåret finns i Accounted.
+  $('#newStoreBtn').addEventListener('click', openNewStoreDialog)
+  for (const tr of view.querySelectorAll('tr[data-id]')) {
+    // 🔑-dialog — nyckelVÄRDE rakt in i .env (sparas via POST env-key;
+    // värdet lämnar aldrig dialogen → .env, och returneras aldrig från API:t).
+    // MDN-mönster som changepw: en dialog, klass-uppslag, remove() vid stängd.
+    const keyBtns = tr.querySelectorAll('.f-setkey')
+    keyBtns.forEach((kb) => {
+      kb.addEventListener('click', () => {
+        const kind = kb.dataset.kind === 'ps' ? { input: '.f-pk', label: 'PrestaShop' } : { input: '.f-sk', label: 'Stripe' }
+        // Fallet till mönstret (OB_STRIPE_KEY_<BUTIK>) — nyckeln ska kunna
+        // sparas även om namnet inte sparats i DB först. Worker/collect löser
+        // samma mönster.
+        const envName = tr.querySelector(kind.input).value.trim() || kb.dataset.pattern
+        if (!envName) { toast(t('settings.key_dialog.no_env_name')); return }
+        const dlg = document.createElement('dialog')
+        dlg.innerHTML = `
+          <h3>${escapeHtml(t('settings.key_dialog.title', { kind: kind.label }))}</h3>
+          <p class="muted" style="font-size:12px">${escapeHtml(t('settings.key_dialog.env_name'))} <b>${escapeHtml(envName)}</b></p>
+          <p><input class="f-val" type="password" placeholder="${escapeAttr(t('settings.key_dialog.placeholder'))}" style="width:100%"></p>
+          <p class="f-status" style="color:#a33;min-height:20px;margin:6px 0"></p>
+          <p class="muted" style="font-size:11px">${escapeHtml(t('settings.key_dialog.note'))}</p>
+          <button class="primary f-go">${escapeHtml(t('settings.key_dialog.save'))}</button> <button class="f-cancel">${escapeHtml(t('common.cancel'))}</button>`
+        document.body.appendChild(dlg)
+        const $d = (c) => dlg.querySelector(c)
+        const closeDlg = () => { dlg.close(); dlg.remove() }
+        const status = (msg, ok) => { const s = $d('.f-status'); s.textContent = msg; s.style.color = ok ? '#2a2' : '#a33' }
+        dlg.addEventListener('close', () => dlg.remove())
+        $d('.f-cancel').addEventListener('click', closeDlg)
+        $d('.f-val').addEventListener('keydown', (e) => { if (e.key === 'Enter') $d('.f-go').click() })
+        $d('.f-go').addEventListener('click', async () => {
+          const v = $d('.f-val').value.trim()
+          if (!v) { status(t('settings.key_dialog.enter_key'), false); return }
+          $d('.f-go').disabled = true
+          try {
+            const r = await api('POST', `/api/settings/stores/${tr.dataset.id}/env-key`, { name: envName, value: v })
+            if (r.ok) { status(t('settings.key_dialog.saved'), true); setTimeout(closeDlg, 1800) }
+            else { status(apiErrorMessage(r, 200), false); $d('.f-go').disabled = false }
+          } catch { $d('.f-go').disabled = false }
+        })
+        dlg.showModal()
+      })
+    })
+    tr.querySelector('.f-save').addEventListener('click', async () => {
+      const val = (c) => tr.querySelector(c).value.trim()
+      const btn = tr.querySelector('.f-save')
+      const body = {}
+      const put = (k, v) => { body[k] = v === '' ? null : v }
+      // Confirm endast vid VERKLIG övergång test→live. data-tm0 (radens
+      // ursprungliga test_mode från servern) gör att en butik som redan är live
+      // inte varnar vid varje spara — bara när testläget faktiskt lämnas.
+      if (tr.dataset.tm0 === '1' && !tr.querySelector('.f-tm').checked && !confirm(t('settings.test_mode_confirm'))) { tr.querySelector('.f-tm').checked = true; return }
+      put('order_cutoff', val('.f-oc')); put('order_window_end', val('.f-oe'))
+      body.ps_url = val('.f-url') || null
+      body.test_mode = tr.querySelector('.f-tm').checked
+      put('payout_cutoff', val('.f-pc')); put('payout_window_end', val('.f-pe'))
+      put('stripe_key_env', val('.f-sk')); put('ps_key_env', val('.f-pk'))
+      body.customer_type_mode = tr.querySelector('.f-ctm').value
+      btn.disabled = true
+      // try/catch runt save-anropet — api() KASTAR vid sessions-/nätverksfel
+      // (401 => showLogin, övrigt => toast i api()), och utan catch blir knappen
+      // grå för alltid tills sidan laddas om. catch återaktiverar knappen;
+      // felmeddelandet har redan visats av api().
+      try {
+        const r = await api('POST', `/api/settings/stores/${tr.dataset.id}`, body)
+        if (r.ok) {
+          // Bekräftelse där användaren tittar: knappen blir grön med Spara ✓;
+          // vyn ritas om först efter 1,5 s så bekräftelsen hinner synas.
+          btn.textContent = t('common.saved_check'); btn.style.background = '#2a2'; btn.style.color = '#fff'; btn.style.borderColor = '#2a2'
+          toast(t('settings.saved'))
+          setTimeout(() => settingsView(), 1500)
+        } else { btn.disabled = false; toast(apiErrorMessage(r, 200)) }
+      } catch { btn.disabled = false }
+    })
+    tr.querySelector('.f-rescan').addEventListener('click', async () => {
+      const btn = tr.querySelector('.f-rescan')
+      btn.disabled = true; btn.textContent = t('settings.scanning')
+      try {
+        const r = await api('POST', `/api/settings/stores/${tr.dataset.id}/rescan`)
+        if (r.ok) { toast(t('settings.scan_complete')); listTransfers() } else { toast(r.message_code ? apiErrorMessage(r, 200) : (r.reason ?? r.output ?? t('common.error'))) }
+      } finally { btn.disabled = false; btn.textContent = t('settings.rescan') }
+    })
+    // Totalradering av butik. Klick 1 öppnar varningsdialogen; klick 2 i
+    // dialogen raderar via repo.deleteStore (FK-cascade, ingen mjuk radering).
+    tr.querySelector('.f-delete').addEventListener('click', () => {
+      const dlg = document.createElement('dialog')
+      dlg.innerHTML = `
+        <h3>${escapeHtml(t('settings.delete_title'))}</h3>
+        <p>${escapeHtml(t('settings.delete_warning'))}</p>
+        <p class="muted" style="font-size:12px">${escapeHtml(t('settings.delete_invoice_note'))}</p>
+        <p class="f-stats muted" style="font-size:12px">${escapeHtml(t('settings.delete_loading_stats'))}</p>
+        <p class="f-status" style="color:#a33;min-height:20px;margin:6px 0"></p>
+        <button class="primary f-go" disabled>${escapeHtml(t('settings.delete_confirm'))}</button> <button class="f-cancel">${escapeHtml(t('common.cancel'))}</button>`
+      document.body.appendChild(dlg)
+      const $d = (c) => dlg.querySelector(c)
+      const closeDlg = () => { dlg.close(); dlg.remove() }
+      const status = (msg, ok) => { const s = $d('.f-status'); s.textContent = msg; s.style.color = ok ? '#2a2' : '#a33' }
+      dlg.addEventListener('close', () => dlg.remove())
+      $d('.f-cancel').addEventListener('click', closeDlg)
+      $d('.f-go').addEventListener('click', async () => {
+        $d('.f-go').disabled = true
+        status(t('settings.delete_deleting'), true)
+        try {
+          const r = await api('POST', `/api/settings/stores/${tr.dataset.id}/delete`)
+          if (r.deleted) {
+            closeDlg()
+            toast(t('settings.delete_success', { name: r.storeName }))
+            settingsView()
+          } else {
+            status(r.message_code ? apiErrorMessage(r, 200) : (r.reason ?? t('settings.delete_failed')), false)
+            $d('.f-go').disabled = false
+          }
+        } catch {
+          status(t('settings.delete_failed'), false)
+          $d('.f-go').disabled = false
+        }
+      })
+      dlg.showModal()
+      api('GET', `/api/settings/stores/${tr.dataset.id}/delete-stats`).then((s) => {
+        const n = (v) => Number.isFinite(Number(v)) ? Number(v) : 0
+        $d('.f-stats').innerHTML = `
+          <b>${escapeHtml(s.storeName)}</b><br>
+          <div style="white-space:pre-line">${escapeHtml(t('settings.delete_stats', {
+            transfers: n(s.transfers), synced: n(s.transfersSynced), psOrders: n(s.psOrders), payouts: n(s.stripePayouts),
+          }))}</div>`
+        $d('.f-go').disabled = false
+      }).catch(() => {
+        $d('.f-stats').textContent = t('settings.delete_stats_failed')
+        status(t('settings.delete_stats_read_failed'), false)
+      })
+    })
+  }
+}
+
+async function accountMappingsView() {
+  if (!csrf) return
+  settingsTab = 'account_mapping'
+  currentView = accountMappingsView
+  view.innerHTML = `${settingsTabsHtml()}<p class="muted">${escapeHtml(t('settings.account_mapping.loading'))}</p>`
+  bindSettingsTabs()
+  let mappings
+  try {
+    ({ mappings } = await api('GET', '/api/settings/account-mappings'))
+  } catch {
+    view.innerHTML = `${settingsTabsHtml()}<p class="disc red">${escapeHtml(t('settings.account_mapping.load_failed'))}</p>`
+    bindSettingsTabs()
+    return
+  }
+
+  const groupKey = (group) => `settings.account_mapping.group.${group}`
+  const labelKey = (key) => `settings.account_mapping.${key}`
+  const renderGroup = (group) => {
+    const rows = mappings.filter((m) => m.group === group)
+    if (rows.length === 0) return ''
+    return `<h3>${escapeHtml(t(groupKey(group)))}</h3>
+      <table><tbody>${rows.map((m) => {
+        const inputId = `am-${m.key}`
+        const errorId = `am-err-${m.key}`
+        return `<tr data-key="${escapeAttr(m.key)}" data-account="${escapeAttr(m.account_number)}" data-default="${escapeAttr(m.default_account_number)}" data-customized="${m.customized ? '1' : '0'}">
+          <td>
+            <label for="${escapeAttr(inputId)}"><b>${escapeHtml(t(labelKey(m.key)))}</b></label>
+            <span class="badge f-custom-badge" ${m.customized ? '' : 'hidden'}>${escapeHtml(t('settings.account_mapping.customized'))}</span>
+            <div class="muted" style="font-size:12px">${escapeHtml(t('settings.account_mapping.default', { account: m.default_account_number }))}</div>
+          </td>
+          <td style="width:120px">
+            <input id="${escapeAttr(inputId)}" class="f-account" data-key="${escapeAttr(m.key)}" value="${escapeAttr(m.account_number)}" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" aria-describedby="${escapeAttr(errorId)}">
+            <div id="${escapeAttr(errorId)}" class="field-error f-account-error" aria-live="polite"></div>
+          </td>
+          <td style="width:110px"><button type="button" class="f-reset-row">${escapeHtml(t('settings.account_mapping.reset_row'))}</button></td>
+        </tr>`
+      }).join('')}</tbody></table>`
+  }
+
+  view.innerHTML = `${settingsTabsHtml()}
+    <h2>${escapeHtml(t('settings.account_mapping.title'))}</h2>
+    <p class="muted">${escapeHtml(t('settings.account_mapping.description'))}</p>
+    <div class="info-box"><p style="margin:0">${escapeHtml(t('settings.account_mapping.scope_note'))}</p></div>
+    <div class="info-box">
+      <h3>${escapeHtml(t('settings.account_mapping.accounted_title'))}</h3>
+      <ul>
+        <li>${escapeHtml(t('settings.account_mapping.accounted_2645'))}</li>
+        <li>${escapeHtml(t('settings.account_mapping.accounted_underlag'))}</li>
+        <li>${escapeHtml(t('settings.account_mapping.accounted_draft'))}</li>
+      </ul>
+    </div>
+    ${['sales', 'vat', 'balance'].map(renderGroup).join('')}
+    <div class="btnrow">
+      <button type="button" id="accountMappingSave" class="primary">${escapeHtml(t('settings.account_mapping.save'))}</button>
+      <button type="button" id="accountMappingResetAll">${escapeHtml(t('settings.account_mapping.reset_all'))}</button>
+      <span id="accountMappingStatus" style="font-size:12px"></span>
+    </div>`
+  bindSettingsTabs()
+
+  const rows = [...view.querySelectorAll('tr[data-key]')]
+  const setRowError = (row, message) => {
+    const input = row.querySelector('.f-account')
+    const error = row.querySelector('.f-account-error')
+    if (message) {
+      input.setAttribute('aria-invalid', 'true')
+      error.textContent = message
+    } else {
+      input.removeAttribute('aria-invalid')
+      error.textContent = ''
+    }
+  }
+  const syncBadge = (row) => {
+    const value = row.querySelector('.f-account').value.trim()
+    const customized = value !== '' && value !== row.dataset.default
+    row.dataset.customized = customized ? '1' : '0'
+    row.querySelector('.f-custom-badge').hidden = !customized
+  }
+  for (const row of rows) {
+    const input = row.querySelector('.f-account')
+    input.addEventListener('input', () => {
+      setRowError(row, '')
+      syncBadge(row)
+    })
+    row.querySelector('.f-reset-row').addEventListener('click', () => {
+      input.value = row.dataset.default
+      setRowError(row, '')
+      syncBadge(row)
+      input.focus()
+    })
+  }
+
+  $('#accountMappingResetAll').addEventListener('click', () => {
+    if (!confirm(t('settings.account_mapping.reset_all_confirm'))) return
+    for (const row of rows) {
+      const input = row.querySelector('.f-account')
+      input.value = row.dataset.default
+      setRowError(row, '')
+      syncBadge(row)
+    }
+    const status = $('#accountMappingStatus')
+    status.textContent = ''
+    status.style.color = ''
+  })
+
+  $('#accountMappingSave').addEventListener('click', async () => {
+    const button = $('#accountMappingSave')
+    const status = $('#accountMappingStatus')
+    status.textContent = ''
+    status.style.color = ''
+    const patch = {}
+    let firstInvalid = null
+    for (const row of rows) {
+      const input = row.querySelector('.f-account')
+      const value = input.value.trim()
+      setRowError(row, '')
+      if (value !== '' && !/^[0-9]{4}$/.test(value)) {
+        setRowError(row, t('settings.account_mapping.invalid_account'))
+        if (!firstInvalid) firstInvalid = input
+        continue
+      }
+      if (value === '') {
+        if (row.dataset.account !== row.dataset.default) patch[row.dataset.key] = null
+      } else if (value !== row.dataset.account) {
+        patch[row.dataset.key] = value
+      }
+    }
+    if (firstInvalid) {
+      status.textContent = t('settings.account_mapping.invalid_account')
+      status.style.color = '#a33'
+      firstInvalid.focus()
+      return
+    }
+    if (Object.keys(patch).length === 0) {
+      status.textContent = t('settings.account_mapping.saved')
+      status.style.color = '#2a2'
+      return
+    }
+
+    button.disabled = true
+    button.textContent = t('settings.account_mapping.saving')
+    try {
+      const result = await api('POST', '/api/settings/account-mappings', { mappings: patch })
+      for (const mapping of result.mappings) {
+        const row = rows.find((candidate) => candidate.dataset.key === mapping.key)
+        if (!row) continue
+        row.dataset.account = mapping.account_number
+        row.dataset.default = mapping.default_account_number
+        row.dataset.customized = mapping.customized ? '1' : '0'
+        row.querySelector('.f-account').value = mapping.account_number
+        setRowError(row, '')
+        syncBadge(row)
+      }
+      status.textContent = t('settings.account_mapping.saved')
+      status.style.color = '#2a2'
+    } catch (e) {
+      const fieldErrors = Array.isArray(e?.body?.field_errors) ? e.body.field_errors : []
+      for (const fieldError of fieldErrors) {
+        const row = rows.find((candidate) => candidate.dataset.key === fieldError.key)
+        if (!row) continue
+        setRowError(row, t(fieldError.message_code, { ...(fieldError.message_params ?? {}), key: fieldError.key }))
+      }
+      status.textContent = e?.message || t('settings.account_mapping.save_failed')
+      status.style.color = '#a33'
+    } finally {
+      button.disabled = false
+      button.textContent = t('settings.account_mapping.save')
+    }
+  })
+}
+
+// Enkel sync-statusvy för onboardingens slutförandelänk.
+async function syncStatusView() {
+  if (!csrf) return
+  currentView = syncStatusView
+  const s = await api('GET', '/api/sync-status')
+  const last = s.lastSync
+  const counts = s.countsByState ?? {}
+  const countRows = Object.entries(counts)
+    .map(([state, count]) => `<li>${escapeHtml(state)}: <b>${escapeHtml(count)}</b></li>`)
+    .join('')
+  const storeErrors = Array.isArray(last?.storeErrors) ? last.storeErrors : []
+  const storeErrorRows = storeErrors
+    .map((e) => `<li><b>${escapeHtml(e.storeKey ?? e.storeId ?? t('sync.store_fallback'))}</b>: ${escapeHtml(formatSyncError(e.error))}</li>`)
+    .join('')
+  view.innerHTML = `<p><a href="#" id="backToSettings">${escapeHtml(t('sync.back_settings'))}</a></p>
+    <h2>${escapeHtml(t('sync.status_title'))}</h2>
+    ${last?.skipped ? `<p class="disc yellow">${escapeHtml(t('sync.skipped_summary', {
+      when: String(last.at ?? '').slice(0, 19).replace('T', ' '),
+      trigger: last.trigger ?? 'cron',
+      error: formatSyncError(last.error) || t('sync.unknown_reason'),
+    }))}</p>` : ''}
+    ${last ? `<table>
+      <thead><tr><th>${escapeHtml(t('sync.table.last'))}</th><th>${escapeHtml(t('sync.table.imported'))}</th><th>${escapeHtml(t('sync.table.exported'))}</th><th>${escapeHtml(t('sync.table.failed'))}</th></tr></thead>
+      <tbody><tr><td>${escapeHtml(String(last.at).slice(0, 19).replace('T', ' '))}</td><td>${escapeHtml(last.imported)}</td><td>${escapeHtml(last.exported)}</td><td>${escapeHtml(last.failed)}</td></tr></tbody>
+    </table>` : `<p class="muted">${escapeHtml(t('sync.no_runs'))}</p>`}
+    ${storeErrorRows ? `<h3>${escapeHtml(t('sync.store_errors'))}</h3><ul class="muted">${storeErrorRows}</ul>` : ''}
+    <p class="muted">${escapeHtml(t('sync.open_discrepancies'))} <b>${escapeHtml(s.openDiscrepancies ?? 0)}</b>${s.dryRunMode ? ` · ${escapeHtml(t('sync.test_mode'))}` : ''}</p>
+    ${countRows ? `<h3>${escapeHtml(t('sync.orders_by_state'))}</h3><ul class="muted">${countRows}</ul>` : ''}
+    <div class="btnrow"><button id="syncRefresh" class="primary">${escapeHtml(t('sync.refresh'))}</button><button id="syncOrders">${escapeHtml(t('sync.show_orders'))}</button></div>`
+  $('#backToSettings').addEventListener('click', (e) => { e.preventDefault(); settingsView() })
+  $('#syncRefresh').addEventListener('click', syncStatusView)
+  $('#syncOrders').addEventListener('click', () => listTransfers())
+}
+
+// kill-switch — live/pausat. PAUSAT = worker + Stripe-insamling avslutar
+// direkt utan ett enda externt anrop (cron, skanna om, omföring: alla vägar
+// går genom sync-gaten). Panelen fungerar kvar: vyer + inställningar + växeln.
+async function updateModeBtn() {
+  const r = await api('GET', '/api/bridge-mode')
+  const b = $('#modeBtn')
+  if (r.mode === 'paused') {
+    b.textContent = t('mode.paused_button')
+    b.style.background = '#c33'; b.style.color = '#fff'; b.style.borderColor = '#c33'
+    if ($('#testmode')) $('#testmode').textContent = t('mode.paused_banner')
+  } else {
+    b.textContent = t('mode.live_button')
+    b.style.background = ''; b.style.color = ''; b.style.borderColor = ''
+    if ($('#testmode')) $('#testmode').textContent = ''
+  }
+}
+$('#modeBtn').addEventListener('click', async () => {
+  const cur = await api('GET', '/api/bridge-mode')
+  const next = cur.mode === 'paused' ? 'live' : 'paused'
+  if (next === 'live' && !confirm(t('mode.start_confirm'))) return
+  const r = await api('POST', '/api/bridge-mode', { mode: next })
+  if (r.ok) { toast(t(next === 'paused' ? 'mode.paused_toast' : 'mode.started_toast')); await updateModeBtn() }
+})
+
+async function dashboard() {
+  if (!csrf) return
+  currentView = dashboard
+  stopSyncPoll()
+  const d = await api('GET', '/api/dashboard')
+  if ($('#testmode') && d.dryRunMode) { $('#testmode').textContent = t('mode.test_mode_dry_run') }
+  view.innerHTML = `<div class="accounted-box" id="syncBar">
+      <h3>${escapeHtml(t('sync.heading'))}</h3>
+      <div class="btnrow" style="margin:0;align-items:center">
+        <button id="runSyncBtn" class="primary">${escapeHtml(t('sync.run_now'))}</button>
+        <span id="syncRunStatus" class="muted"></span>
+      </div>
+      <div id="syncRunSummary" class="muted" style="margin-top:6px"></div>
+    </div>
+    <div id="transfersArea"></div>`
+  bindSyncBar()
+  renderSyncSummary(d.lastSync)
+  if (d.running) {
+    setSyncButtonRunning(true, t('sync.running_status'))
+    startSyncPoll()
+  }
+  await updateModeBtn()
+  await listTransfers()
+  try {
+    const onboarding = await api('GET', '/api/onboarding')
+    if (onboarding.show_wizard) {
+      const note = document.createElement('div')
+      note.className = 'disc yellow'
+      note.innerHTML = `${escapeHtml(t('dashboard.first_time_prefix'))} <a href="#" id="dashOpenOnboarding">${escapeHtml(t('dashboard.first_time_link'))}</a>${escapeHtml(t('dashboard.first_time_suffix'))}`
+      view.prepend(note)
+      $('#dashOpenOnboarding').addEventListener('click', (e) => { e.preventDefault(); settingsView() })
+    }
+  } catch { /* onboardingsbannern är enkelriktad och får aldrig blockera dashboarden */ }
+}
+
+async function listTransfers() {
+  if (!csrf) return
+  if (!document.getElementById('transfersArea')) currentView = listTransfers
+  const q = encodeURIComponent($('#q').value || '')
+  const st = encodeURIComponent($('#stateFilter').value || '')
+  const { transfers } = await api('GET', `/api/transfers?q=${q}&state=${st}`)
+  const target = $('#transfersArea') || view
+  if (!transfers.length) { target.innerHTML = `<p class="muted">${escapeHtml(t('transfers.empty'))}</p>`; return }
+  target.innerHTML = `<table>
+    <thead><tr><th>${escapeHtml(t('transfers.table.store'))}</th><th>${escapeHtml(t('transfers.table.ps_order'))}</th><th>${escapeHtml(t('transfers.table.reference'))}</th><th class="num">${escapeHtml(t('transfers.table.total'))}</th><th>${escapeHtml(t('transfers.table.state'))}</th><th>${escapeHtml(t('transfers.table.attempts'))}</th><th>${escapeHtml(t('transfers.table.draft'))}</th></tr></thead>
+    <tbody>${transfers.map(transfer => `
+      <tr class="clickable" data-id="${escapeAttr(transfer.id)}">
+        <td class="muted">${escapeHtml(transfer.storeName ?? transfer.storeKey ?? '—')}</td><td>#${escapeHtml(transfer.psOrderId)}</td><td>${escapeHtml(transfer.psReference ?? '—')}</td>
+        <td class="num">${escapeHtml(ore(transfer.totalPaidInclOre))}</td>
+        <td>${dispState(transfer.state)}${transfer.blockedReason === 'awaiting_approval' ? ` <span class="state blocked" title="${escapeAttr(t('state.awaiting_approval'))}">${escapeHtml(t('state.awaiting_approval'))}</span>` : ''}${transfer.manual ? ` <span class="state manual" title="${escapeAttr(t('state.manual_title'))}">${escapeHtml(t('state.manual_badge'))}</span>` : ''}${transfer.manualNote ? `<div class="muted" style="font-size:11px">${escapeHtml(transfer.manualNote)}</div>` : ''}</td>
+        <td>${escapeHtml(transfer.attemptCount)}</td>
+        <td>${transfer.accountedInvoiceId ? '✓' : (transfer.dryRunExported ? escapeHtml(t('state.dry_run')) : '—')}</td>
+      </tr>`).join('')}</tbody></table>`
+  for (const tr of target.querySelectorAll('tr.clickable')) tr.addEventListener('click', () => transferDetail(tr.dataset.id))
+}
+
+// ── "Kör sync nu" (OB): barnprocess + poll mot sync_runs ──────────────
+let syncPollTimer = null
+
+function stopSyncPoll() {
+  if (syncPollTimer) { clearInterval(syncPollTimer); syncPollTimer = null }
+}
+
+// sync_runs/event_log-fel är serverns diagnostikdata och visas som de är;
+// de översätts inte (till skillnad från API-meddelanden med message_code).
+function formatSyncError(error) {
+  if (error === null || error === undefined) return ''
+  if (typeof error === 'string') return error
+  if (typeof error === 'object') {
+    const msg = error.error ?? error.message ?? error.skipped
+    if (typeof msg === 'string') return msg
+  }
+  try { return JSON.stringify(error) } catch { return String(error) }
+}
+
+function renderSyncSummary(last) {
+  const el = $('#syncRunSummary')
+  if (!el) return
+  if (!last) { el.innerHTML = `<span class="muted">${escapeHtml(t('sync.empty'))}</span>`; return }
+  const when = String(last.at ?? '').slice(0, 19).replace('T', ' ')
+  if (last.skipped) {
+    el.innerHTML = escapeHtml(t('sync.skipped_summary', {
+      when,
+      trigger: last.trigger ?? 'cron',
+      error: formatSyncError(last.error) || t('sync.unknown_reason'),
+    }))
+    return
+  }
+  const failed = Number(last.failed ?? 0)
+  const storeErrors = Array.isArray(last.storeErrors) ? last.storeErrors : []
+  let html = `${escapeHtml(t('sync.summary_prefix', { trigger: last.trigger ?? 'cron', when }))}: ${escapeHtml(t('sync.imported'))} <b>${escapeHtml(last.imported ?? 0)}</b>, ${escapeHtml(t('sync.exported'))} <b>${escapeHtml(last.exported ?? 0)}</b>, ${escapeHtml(t('sync.failed'))} <b style="${failed ? 'color:#a33' : ''}">${escapeHtml(failed)}</b>.`
+  if (failed > 0 || storeErrors.length > 0) {
+    const items = storeErrors
+      .map((e) => `<li><b>${escapeHtml(e.storeKey ?? e.storeId ?? t('sync.store_fallback'))}</b>: ${escapeHtml(formatSyncError(e.error))}</li>`)
+      .join('')
+    html += items
+      ? `<ul class="muted" style="margin:6px 0 0 18px;padding:0">${items}</ul>`
+      : `<div style="color:#a33">${escapeHtml(t('sync.failed_see_runs', { failed }))}</div>`
+  }
+  el.innerHTML = html
+}
+
+function setSyncButtonRunning(running, label = '') {
+  const btn = $('#runSyncBtn')
+  if (!btn) return
+  btn.disabled = !!running
+  btn.textContent = running ? t('sync.running_button') : t('sync.run_now')
+  const st = $('#syncRunStatus')
+  if (st) st.textContent = running ? label : ''
+}
+
+async function pollSyncStatus() {
+  if (!$('#runSyncBtn')) { stopSyncPoll(); return }
+  try {
+    const s = await api('GET', '/api/sync-status')
+    const last = s.lastSync
+    const running = s.running === true || (last && last.finishedAt === null)
+    if (running) {
+      setSyncButtonRunning(true, last && last.skipped
+        ? t('sync.poll_skipped')
+        : t('sync.running_status'))
+      return
+    }
+    stopSyncPoll()
+    setSyncButtonRunning(false)
+    renderSyncSummary(last)
+    await listTransfers()
+  } catch { /* transient pollfel: fortsätt tills rundan är klar */ }
+}
+
+function startSyncPoll() {
+  stopSyncPoll()
+  syncPollTimer = setInterval(pollSyncStatus, 1000)
+}
+
+function bindSyncBar() {
+  const btn = $('#runSyncBtn')
+  if (!btn) return
+  btn.addEventListener('click', async () => {
+    if (btn.disabled) return
+    setSyncButtonRunning(true, t('sync.starting'))
+    try {
+      const r = await api('POST', '/api/sync/run')
+      setSyncButtonRunning(true, t('sync.running_id', { id: String(r.run_id ?? '').slice(0, 8) }))
+      startSyncPoll()
+      await pollSyncStatus()
+    } catch (e) {
+      setSyncButtonRunning(false)
+      const st = $('#syncRunStatus')
+      if (st) st.textContent = e && e.message ? e.message : t('sync.start_failed')
+    }
+  })
+}
+
+async function transferDetail(id) {
+  const transfer = await api('GET', `/api/transfers/${id}`)
+  currentView = () => transferDetail(id)
+  const post = (path, body, confirmMsg) => async () => {
+    if (confirmMsg && !confirm(confirmMsg)) return
+    await api('POST', path, body)
+    transferDetail(id)
+  }
+  const hasRed = transfer.discrepancies.some(d => d.severity === 'red' && !d.resolvedAt)
+  const hasOpen = transfer.discrepancies.some(d => !d.resolvedAt)
+  const ref = transfer.psReference ? ` ${t('transfer.detail.ref', { ref: transfer.psReference })}` : ''
+  view.innerHTML = `
+    <p><a href="#" id="back">${escapeHtml(t('transfer.detail.back'))}</a></p>
+    <h2>${escapeHtml(`${transfer.storeName ?? ''} ${t('transfer.detail.ps_order', { id: transfer.psOrderId })}${ref}`.trim())}</h2>
+    <p>${dispState(transfer.state)} ${transfer.manual ? `<span class="state manual" title="${escapeAttr(t('state.manual_title'))}">${escapeHtml(t('state.manual_badge'))}</span>` : ''} ${transfer.manualNote ? `<span class="muted">${escapeHtml(transfer.manualNote)}</span>` : ''} ${transfer.blockedReason === 'awaiting_approval'
+      ? `<span class="state blocked" title="${escapeAttr(t('state.awaiting_approval'))}">${escapeHtml(t('state.awaiting_approval'))}</span>`
+      : (transfer.blockedReason ? `<span class="muted">${escapeHtml(transfer.blockedReason)}</span>` : '')}
+        ${transfer.dryRunExported ? `<span class="muted">${escapeHtml(t('state.dry_run_exported'))}</span>` : ''}</p>
+    ${transfer.customerName || transfer.customerEmail ? `<p class="muted">${escapeHtml(t('transfer.detail.customer'))} ${escapeHtml(transfer.customerName ?? '—')}${transfer.customerEmail ? ` &lt;${escapeHtml(transfer.customerEmail)}&gt;` : ''}</p>` : `<p class="muted">${escapeHtml(t('transfer.detail.no_customer'))}</p>`}
+    ${transfer.deliveryAddress ? `<p class="muted">${escapeHtml(t('transfer.detail.delivery_address'))} ${escapeHtml([transfer.deliveryAddress.address1, transfer.deliveryAddress.address2, `${transfer.deliveryAddress.postcode ?? ''} ${transfer.deliveryAddress.city ?? ''}`.trim(), transfer.deliveryAddress.country, transfer.deliveryAddress.phone].filter(Boolean).join(', '))}</p>` : ''}
+    <div class="btnrow">
+      ${transfer.state === 'failed' ? `<button id="retry" class="primary">${escapeHtml(t('transfer.detail.retry'))}</button>` : ''}
+      ${transfer.manual
+        ? `<button id="clearManual" class="primary">${escapeHtml(t('transfer.detail.reactivate'))}</button>`
+        : `<button id="markManual" class="danger">${escapeHtml(t('transfer.detail.mark_manual'))}</button>`}
+      ${transfer.state === 'blocked' ? `<button id="unblock" class="primary" ${hasRed ? `disabled title="${escapeAttr(t('transfer.detail.resolve_red_first'))}"` : ''}>${escapeHtml(t('transfer.detail.unlock'))}</button>` : ''}
+      ${(transfer.state === 'classified' || transfer.state === 'accounted_created') && transfer.blockedReason === 'awaiting_approval'
+        ? `<button id="bookTransfer" class="primary" ${hasOpen ? `disabled title="${escapeAttr(t('transfer.detail.resolve_open_first'))}"` : ''}>${escapeHtml(t('transfer.detail.book'))}</button>` : ''}
+      ${['accounted_created','synced','failed'].includes(transfer.state) && !transfer.dryRunExported
+        ? `<button id="retransfer" class="danger">${escapeHtml(t('transfer.detail.retransfer'))}</button>` : ''}
+      ${transfer.snapshot ? `<button id="credit" class="danger">${escapeHtml(t('transfer.detail.return_credit'))}</button>` : ''}
+      <span id="bookStatus" class="muted" style="font-size:12px"></span>
+    </div>
+    ${transfer.discrepancies.length ? `<h3>${escapeHtml(t('transfer.detail.discrepancies'))}</h3>${transfer.discrepancies.map((d) => `
+      <div class="disc ${escapeAttr(d.severity)}">
+        <b>${escapeHtml(d.type)}</b> (${escapeHtml(d.severity)}) ${d.resolvedAt ? `<span class="muted">${escapeHtml(t('state.resolved'))}</span>` : `<button data-id="${escapeAttr(d.id)}">${escapeHtml(t('state.resolve'))}</button>`}
+        <pre class="muted" style="white-space:pre-wrap;margin:4px 0">${escapeHtml(JSON.stringify(d.details, null, 1))}</pre>
+      </div>`).join('')}` : ''}
+    ${transfer.snapshot ? `
+      <h3>${escapeHtml(t('transfer.detail.vat_snapshot'))} <span class="muted">${escapeHtml(t('transfer.detail.frozen', { date: transfer.snapshot.classifiedAt.slice(0,10) }))}</span></h3>
+      <table><thead><tr><th>${escapeHtml(t('vat.line'))}</th><th class="num">${escapeHtml(t('vat.qty'))}</th><th class="num">${escapeHtml(t('vat.unit_excl'))}</th><th class="num">${escapeHtml(t('vat.sum_excl'))}</th><th>${escapeHtml(t('vat.vat'))}</th><th class="num">${escapeHtml(t('vat.vat'))}</th><th class="num">${escapeHtml(t('vat.incl'))}</th></tr></thead>
+      <tbody>${transfer.snapshot.lines.map(l => `<tr><td>${escapeHtml(l.description)}</td><td class="num">${escapeHtml(l.quantity)}</td>
+        <td class="num">${escapeHtml(ore(l.unitPriceExclOre))}</td><td class="num">${escapeHtml(ore(l.lineTotalExclOre))}</td>
+        <td>${escapeHtml(l.rateBps/100)} %</td><td class="num">${escapeHtml(ore(l.vatAmountOre))}</td><td class="num">${escapeHtml(ore(l.lineTotalInclOre))}</td></tr>`).join('')}
+      <tr><th>${escapeHtml(t('vat.total'))}</th><th></th><th></th><th class="num">${escapeHtml(ore(transfer.snapshot.totalExclOre))}</th><th></th><th class="num">${escapeHtml(ore(transfer.snapshot.totalVatOre))}</th><th class="num">${escapeHtml(ore(transfer.snapshot.totalInclOre))}</th></tr></tbody></table>` : ''}
+    ${transfer.payments.length ? `<h3>${escapeHtml(t('payments.title'))}</h3>
+      ${transfer.state === 'blocked' ? `<p class="muted" style="margin:4px 0">${escapeHtml(t('payments.duplicate_note'))}</p>` : ''}
+      <ul id="paylist">${transfer.payments.map((p) => `<li>
+        ${transfer.state === 'blocked' ? `<input type="checkbox" class="paycheck" data-pid="${escapeAttr(p.id)}" ${p.transactionId ? 'checked' : ''}>` : ''}
+        ${escapeHtml(p.method)}: ${escapeHtml(ore(p.amountOre))} ${p.transactionId ? `· txn ${escapeHtml(p.transactionId)}` : `· <b>${escapeHtml(t('payments.txn_missing'))}</b>`} <span class="muted">(${escapeHtml(p.date.slice(0,10))})</span>
+      </li>`).join('')}</ul>
+      ${transfer.state === 'blocked' ? `<div class="btnrow"><span class="muted" id="payselsum"></span> <button id="selectpay" class="primary">${escapeHtml(t('payments.use_selected'))}</button></div>` : ''}` : ''}
+    <h3>${escapeHtml(t('history.title'))}</h3>
+    <ul class="muted">${transfer.events.map(e => `<li>${escapeHtml(e.at.slice(0,19).replace('T',' '))} — ${escapeHtml(e.actor)}: ${escapeHtml(e.action)} ${escapeHtml(JSON.stringify(e.details))}</li>`).join('') || '<li>—</li>'}</ul>
+    <div id="creditbox"></div>`
+  $('#back').addEventListener('click', (e) => { e.preventDefault(); listTransfers() })
+  if ($('#markManual')) $('#markManual').addEventListener('click', async () => {
+    const note = prompt(t('manual.note_prompt'), '')
+    if (note === null) return
+    if (!confirm(t('manual.confirm_mark'))) return
+    try {
+      await api('POST', `/api/transfers/${id}/manual`, { note: note.trim() || null })
+      toast(t('manual.marked_toast'))
+      await transferDetail(id)
+    } catch (e) { /* toast visas av api() */ }
+  })
+  if ($('#clearManual')) $('#clearManual').addEventListener('click', async () => {
+    if (!confirm(t('manual.confirm_clear'))) return
+    try {
+      await api('POST', `/api/transfers/${id}/manual/clear`)
+      toast(t('manual.cleared_toast'))
+      await transferDetail(id)
+    } catch (e) { /* toast visas av api() */ }
+  })
+  if ($('#retry')) $('#retry').addEventListener('click', post(`/api/transfers/${id}/retry`))
+  if ($('#unblock')) $('#unblock').addEventListener('click', post(`/api/transfers/${id}/unblock`))
+  if ($('#bookTransfer')) $('#bookTransfer').addEventListener('click', async () => {
+    if (!confirm(t('book.confirm'))) return
+    const btn = $('#bookTransfer')
+    const status = $('#bookStatus')
+    btn.disabled = true; btn.textContent = t('book.booking')
+    if (status) { status.textContent = t('book.booking'); status.style.color = '' }
+    try {
+      const r = await api('POST', `/api/transfer/${encodeURIComponent(id)}/book`)
+      if (r.ok) {
+        if (status) { status.textContent = t('book.done', { state: r.state ?? 'synced' }); status.style.color = '#2a2' }
+        toast(t('book.done_toast'))
+        await transferDetail(id)
+      } else {
+        if (status) { status.textContent = apiErrorMessage(r, 200); status.style.color = '#a33' }
+        btn.disabled = false; btn.textContent = t('transfer.detail.book')
+      }
+    } catch (e) {
+      if (status) { status.textContent = e.message ?? t('book.failed'); status.style.color = '#a33' }
+      btn.disabled = false; btn.textContent = t('transfer.detail.book')
+    }
+  })
+  if ($('#retransfer')) $('#retransfer').addEventListener('click', async () => {
+    if (!confirm(t('retransfer.confirm'))) return
+    try {
+      const r = await api('POST', `/api/transfers/${id}/retransfer`)
+      if (r.exported) { toast(t('retransfer.exported_toast', { id: String(r.accountedInvoiceId ?? '').slice(0, 8) })); await transferDetail(id) }
+      else if (r.state === 'classified') { toast(t('retransfer.waiting_toast')); await transferDetail(id) }
+      else { toast(t('retransfer.done_toast')); await transferDetail(id) }
+    } catch (e) { /* toast visas av api() */ }
+  })
+  for (const b of view.querySelectorAll('.disc button')) b.addEventListener('click', post(`/api/transfers/${id}/discrepancies/${encodeURIComponent(b.dataset.id)}/resolve`))
+  // PS 8.x dubbelregistrering: visa vald summa live + skicka valet till backend.
+  // Backend validerar (state=blocked, summa == ordertotal EXAKT) och sätter state=validated;
+  // nästa sync plockar upp ordern och exporterar via det persisterade valet.
+  const payboxes = [...view.querySelectorAll('.paycheck')]
+  const updatePaySum = () => {
+    const sum = payboxes.filter(b => b.checked).reduce((a, b) => a + transfer.payments.find(p => p.id === b.dataset.pid).amountOre, 0)
+    const el = $('#payselsum')
+    if (el) el.textContent = t('payments.selected', { sum: ore(sum), total: ore(transfer.totalPaidInclOre) })
+  }
+  payboxes.forEach(b => b.addEventListener('change', updatePaySum))
+  updatePaySum()
+  if ($('#selectpay')) $('#selectpay').addEventListener('click', async () => {
+    const ids = payboxes.filter(b => b.checked).map(b => b.dataset.pid)
+    if (!ids.length) { toast(t('selectpay.required')); return }
+    try {
+      await api('POST', `/api/transfers/${id}/select-payments`, { paymentIds: ids })
+      toast(t('selectpay.success'))
+      await transferDetail(id)
+    } catch (e) { /* toast visas av api() */ }
+  })
+  if ($('#credit')) $('#credit').addEventListener('click', () => creditForm(transfer))
+}
+
+function creditForm(transfer) {
+  const box = $('#creditbox')
+  const rates = transfer.snapshot ? transfer.snapshot.lines.map(l => `${l.rateBps / 100}%`).join('/') : ''
+  box.innerHTML = `
+    <h3>${escapeHtml(t('credit.title'))}</h3>
+    <p class="muted">${escapeHtml(t('credit.note_before_rates'))}<br>
+    ${escapeHtml(t('credit.note_after_rates', { rates }))}</p>
+    <div id="rows"></div>
+    <button id="addrow" class="primary">${escapeHtml(t('credit.add_line'))}</button>
+    <p><input id="reason" placeholder="${escapeAttr(t('credit.reason_placeholder'))}" style="width:70%"></p>
+    <button id="submitcredit" class="danger">${escapeHtml(t('credit.submit'))}</button>
+    <button id="cancelcredit">${escapeHtml(t('credit.cancel'))}</button>`
+  const rowsEl = $('#rows')
+  const addRow = () => {
+    const div = document.createElement('div')
+    div.className = 'row-input'
+    const opts = transfer.snapshot.lines.map(l => {
+      const suffix = t('credit.option_suffix', { rate: l.rateBps / 100, amount: ore(l.lineTotalInclOre) })
+      return `<option value="${escapeAttr(l.description)}">${escapeHtml(l.description + suffix)}</option>`
+    }).join('')
+    div.innerHTML = `<select class="cdesc">${opts}</select>
+      <input class="cqty" type="number" min="0" step="1" placeholder="${escapeAttr(t('credit.qty_placeholder'))}" style="width:70px">
+      <input class="camt" type="number" min="0" step="0.01" placeholder="${escapeAttr(t('credit.amount_placeholder'))}" style="width:130px">`
+    rowsEl.appendChild(div)
+  }
+  addRow()
+  $('#addrow').addEventListener('click', addRow)
+  $('#cancelcredit').addEventListener('click', () => box.innerHTML = '')
+  $('#submitcredit').addEventListener('click', async () => {
+    const rows = [...rowsEl.children].map(r => ({
+      description: $('.cdesc', r).value,
+      quantity: Number($('.cqty', r).value) || 0,
+      amountInclOre: Math.round(Number($('.camt', r).value) * 100),
+      vatBps: transfer.snapshot.lines.find(l => l.description === $('.cdesc', r).value)?.rateBps ?? -1,
+    })).filter(r => r.amountInclOre > 0)
+    await api('POST', `/api/transfers/${transfer.id}/credit`, { reason: $('#reason').value || 'return', rows })
+    toast(t('credit.created_toast'))
+    transferDetail(transfer.id)
+  })
+}
+
+// vid refresh: session-cookien lever kvar — hämta ny CSRF-token istället för att kräva ny inloggning
+;(async () => {
+  if (csrf) { await loadUiLanguage(); return dashboard() }
+  try {
+    const res = await fetch('/api/session')
+    const j = await res.json()
+    if (j.csrfToken) {
+      csrf = j.csrfToken
+      enableNav(true)
+      await loadUiLanguage()
+      await dashboard()
+    } else showLogin()
+  } catch { showLogin() }
+})()
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+{
+  "order_payments": [{
+    "id": "2528",
+    "order_reference": "TESTREF1",
+    "amount": "244.50",
+    "payment_method": "Banköverföring",
+    "transaction_id": "",
+    "date_add": "2026-11-19 21:00:00"
+  }]
+}

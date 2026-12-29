@@ -1,0 +1,179 @@
+# OrderBridge — Docker Compose (första-parten).
+#
+# Säkerhetsmodell:
+#  * ob-db publiceras aldrig på värden; bara containrar i compose-nätet når 5432.
+#  * ob-app publicerar 3001 på OB_PANEL_BIND, default 127.0.0.1. Panelen är
+#    LAN-only — sätt LAN-IP medvetet och exponera aldrig publikt utan egen
+#    reverse-proxy med TLS.
+#  * data/.env är gitignorad och katalogen ./data monteras in i ob-app (rw,
+#    init/panel skriver hemligheter dit med atomisk rename) och ob-sync (ro,
+#    nyckelaktivering nästa runda). Katalogmount undviker single-file-
+#    bindmountens EBUSY-fallback där en läsare kan se en halvskriven fil.
+#    Varje tjänst får endast uttryckligen listade variabler; adminhemligheter
+#    (POSTGRES_*, OB_MIGRATE_DB_URL) injiceras aldrig i ob-app/ob-sync.
+#    Kör compose-kommandon med `--env-file data/.env` (se docker/README.md).
+
+x-orderbridge-image: &orderbridge-image
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: orderbridge:local
+
+services:
+  ob-db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-postgres}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Sätt POSTGRES_PASSWORD i .env}"
+      POSTGRES_DB: "${POSTGRES_DB:-orderbridge}"
+      # Samma UTC-bas som prod (se src/lib/seTime.ts); appens bokföringstidszon
+      # styrs av settings.timezone i panelen, inte av databasens TZ.
+      TZ: UTC
+    volumes:
+      - ob-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # -h 127.0.0.1 undviker att den temporära init-servern (unix socket)
+      # räknas som frisk innan huvudservern lyssnar på TCP för ob-migrate.
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -p 5432 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    # Ingen ports:-mappning: inget första-partsbehov finns utanför compose-
+    # nätet. Felsökning sker med `docker compose exec ob-db psql ...`; att
+    # publicera 5432 skulle vidga attackytan i onödan.
+
+  ob-migrate:
+    <<: *orderbridge-image
+    environment:
+      OB_DB_URL: "${OB_DB_URL:?Sätt OB_DB_URL i .env}"
+      OB_MIGRATE_DB_URL: "${OB_MIGRATE_DB_URL:?Sätt OB_MIGRATE_DB_URL i .env}"
+      OB_DEBUG_DIR: /app/logs
+      TZ: "${TZ:-Europe/Stockholm}"
+    # Init-container: DB måste vara frisk först. Samma image som appen, men
+    # kör en gång och avslutar; ob-app väntar på service_completed_successfully
+    # så att schema, baslinje och app-roll finns innan panel/sync startar.
+    entrypoint: ["/bin/sh", "/app/docker/migrate.sh"]
+    depends_on:
+      ob-db:
+        condition: service_healthy
+    restart: "no"
+    volumes:
+      - ob-logs:/app/logs
+
+  ob-app:
+    <<: *orderbridge-image
+    environment:
+      # Appen använder alltid app-rollens DDL-fria DSN. OB_PANEL_PORT sätts
+      # till containerporten 3001; värdens publicerade port styrs i ports:.
+      OB_DB_URL: "${OB_DB_URL:?Sätt OB_DB_URL i .env}"
+      # Panelen behöver dessa vid serve-start. Sync-barnen får dem aldrig:
+      # de bygger en minimal allowlistad env och läser panelhanterade nycklar
+      # från den monterade .env-filen via overlayen.
+      OB_ACC_URL: "${OB_ACC_URL:-}"
+      OB_ACC_CID: "${OB_ACC_CID:-}"
+      OB_ACC_KEY: "${OB_ACC_KEY:-}"
+      OB_PANEL_PASSWORD: "${OB_PANEL_PASSWORD:-}"
+      OB_SESSION_SECRET: "${OB_SESSION_SECRET:-}"
+      OB_PANEL_HOST: 0.0.0.0
+      OB_PANEL_PORT: 3001
+      OB_ENV_FILE: /app/data/.env
+      OB_DEBUG_DIR: /app/logs
+      TZ: "${TZ:-Europe/Stockholm}"
+    ports:
+      - target: 3001
+        published: "${OB_PANEL_PORT:-3001}"
+        host_ip: "${OB_PANEL_BIND:-127.0.0.1}"
+        protocol: tcp
+    volumes:
+      # Katalog-bind-mount (rw) krävs för att `ob init` och panelens nyckelbyten
+      # ska kunna skriva tmp-fil + atomiskt rename till hostens data/.env.
+      # Containern kör som node (UID 1000), så hostens data-katalog måste vara
+      # skrivbar för den.
+      - ./data:/app/data:rw
+      - ob-logs:/app/logs
+    depends_on:
+      ob-db:
+        condition: service_healthy
+      ob-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      # src/panel/server.ts saknar dedikerad /health-rutt. `/` är panelens
+      # befintliga oautentiserade rutt (SPA:n) och bevisar att Fastify lyssnar;
+      # /api/* kräver session och skulle ge 401. curl finns i slutimagen.
+      test: ["CMD-SHELL", "curl -fsS --max-time 3 http://127.0.0.1:3001/ >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  ob-sync:
+    <<: *orderbridge-image
+    environment:
+      OB_DB_URL: "${OB_DB_URL:?Sätt OB_DB_URL i .env}"
+      # Sync får bara app-DSN + overlayfil + driftvariabler. Admin-DSN och
+      # panelhemligheter finns varken i processens env eller i dess barn.
+      # Opt-in: varje kortlivad sync-runda läser panelhanterade nycklar ur
+      # den monterade .env-filen (filen vinner; borttagen nyckel försvinner).
+      OB_ENV_FILE: /app/data/.env
+      OB_ENV_FILE_OVERLAY: "1"
+      OB_DEBUG_DIR: /app/logs
+      OB_SYNC_INTERVAL_SECONDS: "${OB_SYNC_INTERVAL_SECONDS:-300}"
+      TZ: "${TZ:-Europe/Stockholm}"
+    # Prod använder systemd-timer som kör `ob sync` varje intervall med färsk
+    # EnvironmentFile. Compose har ingen systemd; här används en enkel
+    # sekventiell sleep-loop (ingen extra supercronic-beroende). Varje runda
+    # körs separat, fel dödar inte loopen och nästa intervall fortsätter.
+    # Första körningen sker direkt vid start, därefter var
+    # OB_SYNC_INTERVAL_SECONDS sekunder. Trap ger barnet SIGTERM och väntar
+    # bunden grace innan SIGKILL; workern har egen SIGTERM-hantering som
+    # avbryter mellan säkra punkter och finaliserar sync_runs-raden.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        trap '
+          trap "" TERM INT
+          if [ -n "$$child" ]; then
+            kill -TERM "$$child" 2>/dev/null || true
+            (
+              grace_steps=$$(( $${OB_SYNC_STOP_GRACE_SECONDS:-5} * 10 ))
+              i=0
+              while [ "$$i" -lt "$$grace_steps" ]; do
+                sleep 0.1
+                kill -0 "$$child" 2>/dev/null || exit 0
+                i=$$((i + 1))
+              done
+              kill -KILL "$$child" 2>/dev/null || true
+            ) &
+            watchdog=$$!
+            wait "$$child" 2>/dev/null || true
+            wait "$$watchdog" 2>/dev/null || true
+          fi
+          exit 0
+        ' TERM INT
+        while true; do
+          node dist/pipeline/worker.js sync &
+          child=$$!
+          wait "$$child" || true
+          child=
+          sleep "$${OB_SYNC_INTERVAL_SECONDS:-300}" &
+          child=$$!
+          wait "$$child" || true
+          child=
+        done
+    depends_on:
+      ob-db:
+        condition: service_healthy
+      ob-migrate:
+        condition: service_completed_successfully
+    volumes:
+      # Katalogen monteras read-only; overlayen läser atomiskt ersatta data/.env.
+      - ./data:/app/data:ro
+      - ob-logs:/app/logs
+    restart: unless-stopped
+
+volumes:
+  ob-pgdata:
+  ob-logs:

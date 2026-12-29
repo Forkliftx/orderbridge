@@ -1,0 +1,10 @@
+{
+  "order_payments": [{
+    "id": "2527",
+    "order_reference": "TESTREF1",
+    "amount": "244.50",
+    "payment_method": "Card via Stripe",
+    "transaction_id": "ch_TESTTXN123",
+    "date_add": "2026-11-19 20:33:24"
+  }]
+}

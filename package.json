@@ -1,0 +1,28 @@
+{
+  "name": "orderbridge",
+  "version": "1.1.1",
+  "private": true,
+  "type": "module",
+  "description": "OrderBridge — PrestaShop → Accounted invoice-draft bridge. Never books anything automatically.",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "build": "tsc -p tsconfig.build.json && cp -r src/panel/public/. dist/panel/public/",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.23.1",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "fastify": "^5.12.8",
+    "pg": "^8.13.0",
+    "zod": "^3.23.0"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "orders": [{
+    "id": "9001",
+    "id_customer": "42",
+    "current_state": "3",
+    "reference": "TESTREF1",
+    "date_add": "2026-11-19 20:33:24",
+    "total_paid": "244.500000",
+    "total_paid_tax_excl": "195.600000",
+    "total_products": "153.600000",
+    "total_products_wt": "192.000000",
+    "total_shipping_tax_excl": "42.000000",
+    "total_shipping_tax_incl": "52.500000",
+    "total_discounts": "0.000000",
+    "carrier_tax_rate": "25.000",
+    "associations": {
+      "order_rows": [{
+        "id": "3773",
+        "product_id": "12",
+        "product_quantity": "6",
+        "product_name": "Testprodukt A",
+        "product_reference": "TP-A",
+        "product_price": "25.600000",
+        "unit_price_tax_incl": "32.000000",
+        "unit_price_tax_excl": "25.600000"
+      }]
+    }
+  }]
+}
