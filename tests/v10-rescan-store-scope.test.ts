@@ -163,7 +163,7 @@ describe('V10: --store scopes hela sync-rundan', () => {
     expect(payoutStores).toEqual([STORE_A])
     expect(listTransactions).toHaveBeenCalledTimes(1)
     expect(listTransactions).toHaveBeenCalledWith({
-      status: 'unbooked', date_from: '2026-12-07', date_to: '2026-12-13', search: 'stripe', limit: 100,
+      status: 'unbooked', date_from: '2026-12-07', date_to: '2026-12-17', search: 'stripe', limit: 100,
     })
     const payoutQueries = calls.filter((c) => c.sql.includes('FROM orderbridge.stripe_payouts'))
     expect(payoutQueries.length).toBeGreaterThan(0)

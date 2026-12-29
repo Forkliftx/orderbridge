@@ -90,14 +90,18 @@ const daysApart = (a: string, b: string): number => {
   return Math.abs(at - bt) / 86_400_000
 }
 
-/** Alla andra oavslutade payouts som kan konkurrera om samma bankrad. */
+/** Alla andra oavslutade payouts som kan konkurrera om samma bankrad.
+ *  Symmetriskt ±10 runt payout-datumet: med det asymmetriska sökfönstret
+ *  -3/+7 kan en syslon vars eget fönster [-3,+7] överlappar current's
+ *  söklemma ligga så långt bort som 10 dagar (current-3-7=D-10 resp.
+ *  current+7+3=D+10). Det gamla ±6-varvet var kalibrerat för ±3-fönstret. */
 async function unresolvedPayoutSiblings(pool: Pool, row: PayoutBookingRow): Promise<UnresolvedPayout[]> {
   const res = await pool.query(
     `SELECT p.*
      FROM orderbridge.stripe_payouts p
      WHERE p.state <> 'skipped'
        AND p.payout_date BETWEEN $1::date AND $2::date`,
-    [shiftDay(row.payout_date, -6), shiftDay(row.payout_date, 6)],
+    [shiftDay(row.payout_date, -10), shiftDay(row.payout_date, 10)],
   )
   const out: UnresolvedPayout[] = []
   for (const raw of res.rows as Array<Record<string, unknown>>) {
@@ -126,10 +130,20 @@ async function unresolvedPayoutSiblings(pool: Pool, row: PayoutBookingRow): Prom
  * Tvetydiga matchningar avvisas utan att bankraden konsumeras.
  */
 async function findBankRow(pool: Pool, acc: AccountedClient, row: PayoutBookingRow): Promise<BankMatch> {
+  // Matchfönster: -3/+7 dagar kring payout-datumet. +3 räckte inte över
+  // julhelgen 2026: bankraden landade dag 4 och payouten fastnade permanent i
+  // waiting_bank (fönstret är förankrat på payout-datumet, inte faktisk
+  // bankdag, så den träffade aldrig). Helger/bankdagar gör att Stripe-
+  // utbetalningar regelbundet drar ut på tiden; +7 täcker normal drift.
+  // Säkerheten mot fel matchning ligger i guardarna nedan (referensskydd +
+  // ambiguous-vägran, fail-closed) — sibling-queryn och competing-checken
+  // är kalibrerade för -3/+7-fönstret (±10 respektive sibling-window-check),
+  // så ett bredare fönster kan bara ge fler parkerade ambiguous-fall för
+  // manuellt granskande, aldrig fel auto-bokföring.
   const transactions = await acc.listTransactions({
     status: 'unbooked',
     date_from: shiftDay(row.payout_date, -3),
-    date_to: shiftDay(row.payout_date, 3),
+    date_to: shiftDay(row.payout_date, 7),
     search: 'stripe',
     limit: 100,
   })
@@ -179,9 +193,14 @@ async function findBankRow(pool: Pool, acc: AccountedClient, row: PayoutBookingR
 
   const candidate = candidates[0]!.transaction
   const candidateDate = toIsoDate(candidate.date) ?? row.payout_date
+  // En syslon konkurrerar om kandidaten om kandidatens bankdatum faller
+  // inom syslonens eget sökfönster [-3,+7] kring dess payout-datum.
+  // Det gamla daysApart<=3 gällde för ±3-fönstret; med -3/+7 måste vi
+  // kontrollera om siblingDate-3 <= candidateDate <= siblingDate+7.
   const competingPayouts = siblingsForTransaction(candidate).filter((p) =>
     p.amount_net_ore === row.amount_net_ore &&
-    daysApart(p.payout_date, candidateDate) <= 3,
+    candidateDate >= shiftDay(p.payout_date, -3) &&
+    candidateDate <= shiftDay(p.payout_date, 7),
   )
   if (competingPayouts.length > 0) {
     return { status: 'ambiguous', reason: 'amount/date matches multiple payouts' }
@@ -195,7 +214,7 @@ const shiftDay = (iso: string, days: number) => {
   return d.toISOString().slice(0, 10)
 }
 
-/** Hitta räkenskapsperioden för ett datum (/fiscal-periods). */
+/** Hitta räkenskapsperioden för ett datum (v1: /fiscal-periods). */
 async function periodForDate(acc: AccountedClient, iso: string): Promise<string> {
   const periods = await acc.listFiscalPeriods()
   const p = periods.find((p) => iso >= p.period_start && iso <= p.period_end)
@@ -206,7 +225,7 @@ async function periodForDate(acc: AccountedClient, iso: string): Promise<string>
 /**
  * Boka EN payout-rad (state=new). Delas av den automatiska körningen och
  * panelens manuella "Bokför"-knapp så att bankmatchning, räkenskapsperiod,
- * bookPayout (fail-closed: net+fees==gross), banklänk och underlag är
+ * bookPayout (K10 fail-closed: net+fees==gross), banklänk och underlag är
  * exakt samma kedja i båda fallen.
  */
 async function bookPayoutRow(
@@ -232,10 +251,10 @@ async function bookPayoutRow(
     const accounts = await loadAccountMapping(pool)
     const { journal_entry_id } = await bookPayout(acc, row, period, gate, accounts)
     // Bankraden konsumeras (pekar på verifikatet; ingen ny bokföring).
-    // bank_transaction_id skrivs BARA när länkningen faktiskt lyckades.
+    // F12: bank_transaction_id skrivs BARA när länkningen faktiskt lyckades.
     // Misslyckas den lämnas kolumnen NULL så backfill-steget försöker igen
-    // nästa runda; annars ser raden länkad ut utan att bankraden konsumerats
-    // i Accounted.
+    // nästa runda (tidigare skrevs bank.id ändå → raden såg "länkad" ut och
+    // bankraden blev aldrig konsumerad i Accounted).
     let bankLinked = false
     if (bank.id) {
       try {
@@ -262,7 +281,7 @@ async function bookPayoutRow(
   }
 }
 
-/** Kör ett fullt bokföringssteg mot en butik. */
+/** Ett fullt körsteg. ankrar mot en store (demo-butiken = den enda i dagsläget). */
 export async function runPayoutBooking(
   pool: Pool,
   acc: AccountedClient,
@@ -278,7 +297,7 @@ export async function runPayoutBooking(
     const res = await bookPayoutRow(pool, acc, row, gate)
     if (res.status === 'booked') {
       out.booked++
-      // Banklänken är icke-blockerande (verifikatet är postat) men felet
+      // F12: banklänken är icke-blockerande (verifikatet är postat) men felet
       // ska synas i körresultatet och backfill-körningen nästa runda.
       out.errors.push(...res.errors)
     } else if (res.status === 'waiting_bank') {
@@ -312,9 +331,9 @@ export async function runPayoutBooking(
           if (match.status === 'matched') {
             const bank = match.transaction
             await acc.linkTransactionToJournalEntry(bank.id, row.journal_entry_id, `ob-payout-link:${row.stripe_txn_id}`)
-            // Persistera länken — annars matchas raden om varje sync (API-anrop
-            // varje gång; idempotensnyckeln hindrar dubbletter i Accounted men
-            // DB:n uppdateras aldrig). Skrivs bara efter
+            // F12: persistera länken — annars matchas raden om i evighet
+            // (API-anrop varje sync; idempotensnyckeln hindrade dubbletter i
+            // Accounted men DB:n uppdaterades aldrig). Skrivs bara efter
             // lyckad länk; fel kastar hit → nästa sync försöker igen.
             await pool.query(
               `UPDATE orderbridge.stripe_payouts
@@ -350,13 +369,13 @@ export interface BookPayoutNowResult {
 }
 
 /**
- * Manuell bokning av EN pending payout (panelens "Bokför"-knapp).
+ * K4: manuell bokning av EN pending payout (panelens "Bokför"-knapp).
  * - Bokar endast raden med angivet id och state='new' (en i taget).
- * - dry-run/test_mode blockerar före alla Accounted-anrop.
- * - Samma fail-closed-kedja som runPayoutBooking (net+fees==gross i
+ * - K3: dry-run/test_mode blockerar före alla Accounted-anrop.
+ * - Samma fail-closed-kedja som runPayoutBooking (K10: net+fees==gross i
  *   bookPayout, bankrad krävs, underlag + länk).
  * - Efter lyckad bokning är state='booked' → ett andra anrop nekas utan
- *   nya Accounted-anrop (idempotensnyckeln skyddar även
+ *   nya Accounted-anrop (idempotensnyckeln ob-payout:v4:<txn> skyddar även
  *   mot samtidiga dubbelklick).
  */
 export async function bookPayoutNow(

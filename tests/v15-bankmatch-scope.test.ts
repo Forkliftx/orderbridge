@@ -180,4 +180,41 @@ describe('V15: bankmatchning kräver entydigt scope', () => {
     expect(out.booked).toBe(1)
     expect(acc.linkTransactionToJournalEntry).toHaveBeenCalledWith('bank-1', 'je-1', 'ob-payout-link:txn_p1')
   })
+
+  it('bankrad dag +4 efter payout-datum bokförs (fönster +7, julhelg-regression)', async () => {
+    // Regression 2026-12-29: payout 2026-12-24, bankrad 2026-12-28 (dag +4).
+    // Gamla fönstret +3 träffade aldrig; nya +7 ska träffa och boka.
+    const p1 = payout({ payout_date: '2026-12-24' })
+    const { pool } = makePool({ pending: [p1], competitors: [p1] })
+    const acc = makeAcc([bank({ date: '2026-12-28', description: 'STRIPE STRIP' })])
+
+    const out = await runPayoutBooking(pool, acc as never, 'store-a')
+
+    expect(out.booked).toBe(1)
+    // Verifiera också anropet: fönstret ska vara -3/+7 kring payout-datumet
+    const call = acc.listTransactions.mock.calls[0]![0] as Record<string, string>
+    expect(call.date_from).toBe('2026-12-21')
+    expect(call.date_to).toBe('2026-12-31')
+  })
+
+  it('två same-amount payouts 7 dagar apart avvisas (guard kalibrerad för -3/+7)', async () => {
+    // Regression 2026-12-29: med gamla guardarna (±6 sibling-query, daysApart<=3)
+    // missades en syslon 7 dagar bort trots att båda payout-fönstren överlappar
+    // samma bankrad. Med uppdaterade guardar (±10 sibling, sibling-window-check)
+    // ska detta vara ambiguous → waiting_bank, aldrig fel auto-bokföring.
+    //
+    // p1 date 2026-12-10, fönster [12-07, 12-17]
+    // p2 date 2026-12-17, fönster [12-14, 12-24]
+    // Bankrad 2026-12-15 ligger i BÅDA fönstren → ambiguous
+    const p1 = payout({ id: 'p1', stripe_txn_id: 'txn_p1', payout_date: '2026-12-10' })
+    const p2 = payout({ id: 'p2', stripe_txn_id: 'txn_p2', payout_date: '2026-12-17' })
+    const { pool } = makePool({ pending: [p1], competitors: [p1, p2] })
+    const acc = makeAcc([bank({ date: '2026-12-15', description: 'STRIPE STRIP' })])
+
+    const out = await runPayoutBooking(pool, acc as never, 'store-a')
+
+    expect(out.booked).toBe(0)
+    expect(out.waiting_bank).toBe(1)
+    expect(acc.createJournalEntry).not.toHaveBeenCalled()
+  })
 })
