@@ -15,6 +15,18 @@ When a customer pays in your shop, OrderBridge books the whole chain by itself: 
 - **Configurable account mapping:** every bookkeeping account (sales per VAT rate, export/EU accounts, VAT, Stripe receivable, bank, fees) can be overridden in a dedicated settings tab — defaults follow the Swedish BAS chart. Only overrides are stored; an empty value falls back to the default.
 - **Safety built in:** global advisory lock so manual and scheduled syncs never collide, test mode per store (nothing real is booked until you flip it off), manual-booking flag for orders you book outside OB, idempotency keys on every Accounted write, and verify-before-create so a retried export can never duplicate an invoice.
 
+## Screenshots
+
+The web panel (sensitive values blurred):
+
+![Login](screenshots/login.png)
+
+![Settings — Accounted connection and per-store configuration](screenshots/settings.png)
+
+![Account mapping — BAS defaults with per-installation overrides](screenshots/account-mapping.png)
+
+![Stripe payouts — net, fees, gross and booking state per payout](screenshots/stripe-payouts.png)
+
 ## Requirements
 
 - Docker Engine + Docker Compose v2 (Linux recommended)
