@@ -1,6 +1,6 @@
 {
   "name": "orderbridge",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "private": true,
   "type": "module",
   "description": "OrderBridge — PrestaShop → Accounted invoice-draft bridge. Never books anything automatically.",

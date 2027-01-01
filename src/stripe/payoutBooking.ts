@@ -118,6 +118,7 @@ export async function bookPayout(
   fiscalPeriodId: string,
   gate: boolean | ExternalMutationGate = false,
   accounts: AccountMapping = DEFAULT_ACCOUNT_MAPPING,
+  entryDate: string = row.payout_date,
 ): Promise<BookResult> {
   const lines = buildPayoutLines(row, accounts)
   const amounts = payoutAmountsOre(row)
@@ -127,7 +128,7 @@ export async function bookPayout(
   const key = `ob-payout:v4:${row.stripe_txn_id}`
   const draft = await acc.createJournalEntry({
     fiscal_period_id: fiscalPeriodId,
-    entry_date: row.payout_date,
+    entry_date: entryDate,
     description: `Stripe-utbetalning ${row.payout_date} (net ${oreToString(amounts.net_ore)} kr, avgifter ${oreToString(amounts.fees_ore)} kr)`,
     lines,
   }, key)

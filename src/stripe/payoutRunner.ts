@@ -245,11 +245,12 @@ async function bookPayoutRow(
       }
     }
     const bank = match.transaction
+    const entryDate = toIsoDate(bank.date) ?? row.payout_date
     // Läs färskt per verifikat: en sparad ändring ska slå igenom nästa payout
     // utan omstart, men alla rader i detta verifikat måste dela samma snapshot.
-    const period = await periodForDate(acc, row.payout_date)
+    const period = await periodForDate(acc, entryDate)
     const accounts = await loadAccountMapping(pool)
-    const { journal_entry_id } = await bookPayout(acc, row, period, gate, accounts)
+    const { journal_entry_id } = await bookPayout(acc, row, period, gate, accounts, entryDate)
     // Bankraden konsumeras (pekar på verifikatet; ingen ny bokföring).
     // F12: bank_transaction_id skrivs BARA när länkningen faktiskt lyckades.
     // Misslyckas den lämnas kolumnen NULL så backfill-steget försöker igen
